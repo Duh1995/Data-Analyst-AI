@@ -6,6 +6,10 @@ from app import (
     get_customer_analyses,
     get_customer_kpis,
     get_customer_advanced_analyses,
+    get_product_analyses,
+    get_product_advanced_analyses,
+    get_product_kpis,
+    get_product_page_analyses,
     get_profitability_analyses,
     get_profitability_kpis,
     get_sales_analyses,
@@ -207,6 +211,111 @@ class OverviewKpiTests(unittest.TestCase):
         self.assertEqual(
             [analysis["analysis_id"] for analysis in get_customer_advanced_analyses(profile)],
             ["customer_concentration", "customer_dependency"]
+        )
+
+    def test_product_kpis_use_available_deterministic_values_only(self):
+        profile = {
+            "rows": 9,
+            "cardinality": {"Category": 3},
+            "available_analyses": [
+                {
+                    "id": "sales_by_product_category",
+                    "available": True,
+                    "matched_concepts": {
+                        "metrics": {"sales": ["Revenue"]},
+                        "dimensions": {"product_category": ["Category"]}
+                    }
+                }
+            ],
+            "business_metrics": {
+                "sales": {
+                    "metrics_by_column": {
+                        "Revenue": {"total": 500, "count": 9}
+                    }
+                }
+            },
+            "advanced_retail_insights": []
+        }
+
+        kpis = get_product_kpis(profile)
+        self.assertEqual(kpis[0]["label"], "Product categories")
+        self.assertEqual(kpis[0]["value"], "3")
+        self.assertEqual(kpis[1]["label"], "Revenue")
+        self.assertEqual(kpis[2]["label"], "Records")
+
+    def test_product_analysis_selection_is_limited_to_supported_catalog_items(self):
+        available = [
+            {
+                "id": analysis_id,
+                "available": True,
+                "matched_concepts": {"metrics": {}, "dimensions": {}}
+            }
+            for analysis_id in (
+                "sales_by_product_category",
+                "profitability_by_product_category",
+                "quantity_by_product_category"
+            )
+        ]
+
+        selected = get_product_analyses(available, get_analysis_catalog())
+        self.assertEqual(
+            [analysis["id"] for analysis in selected],
+            [
+                "sales_by_product_category",
+                "profitability_by_product_category",
+                "quantity_by_product_category"
+            ]
+        )
+
+    def test_product_advanced_surface_excludes_customer_intelligence(self):
+        profile = {
+            "advanced_retail_insights": [
+                {"analysis_id": "product_dependency", "title": "Product Dependency"},
+                {"analysis_id": "customer_dependency", "title": "Customer Dependency"},
+                {"analysis_id": "abc_product category_revenue", "title": "ABC Classification - Product Category Revenue"}
+            ]
+        }
+
+        self.assertEqual(
+            [analysis["analysis_id"] for analysis in get_product_advanced_analyses(profile)],
+            ["product_dependency", "abc_product category_revenue"]
+        )
+
+    def test_product_page_prioritizes_complementary_advanced_intelligence(self):
+        profile = {
+            "available_analyses": [
+                {
+                    "id": analysis_id,
+                    "available": True,
+                    "matched_concepts": {"metrics": {}, "dimensions": {}}
+                }
+                for analysis_id in (
+                    "sales_by_product_category",
+                    "profitability_by_product_category",
+                    "quantity_by_product_category"
+                )
+            ],
+            "advanced_retail_insights": [
+                {"analysis_id": "product_dependency", "title": "Product Dependency", "findings": ["Dependency"]},
+                {"analysis_id": "abc_product category_revenue", "title": "ABC Classification - Product Category Revenue", "findings": ["ABC"]},
+                {"analysis_id": "revenue_concentration_product_category", "title": "Revenue Concentration", "findings": ["Concentration"]}
+            ]
+        }
+
+        selected_catalog, selected_advanced = get_product_page_analyses(
+            profile,
+            get_analysis_catalog()
+        )
+        self.assertEqual(
+            [analysis["id"] for analysis in selected_catalog],
+            ["sales_by_product_category", "profitability_by_product_category"]
+        )
+        self.assertEqual(
+            [analysis["analysis_id"] for analysis in selected_advanced],
+            [
+                "product_dependency",
+                "abc_product category_revenue"
+            ]
         )
 
 
