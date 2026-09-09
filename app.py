@@ -1688,7 +1688,7 @@ def build_executive_brief(profile):
 def get_health_display(area, health):
     status = health.get("status", "unknown")
     title = health.get("label", str(area).replace("_", " ").title())
-    reason = health.get("reason", "No assessment available.")
+    reason = format_business_health_reason(health.get("reason"))
 
     if status == "healthy":
         return title, "Healthy", reason, "#16a34a"
@@ -1697,6 +1697,22 @@ def get_health_display(area, health):
         return title, "Needs Attention", reason, "#dc2626"
 
     return title, "Unknown", reason, "#64748b"
+
+
+def format_business_health_reason(reason):
+    business_friendly_reasons = {
+        "Available sales metrics do not show negative averages.": (
+            "Sales performance is currently showing no major negative signals."
+        ),
+        "Available profitability metrics do not show negative averages.": (
+            "Profitability is currently showing no major negative signals."
+        )
+    }
+
+    return business_friendly_reasons.get(
+        reason,
+        reason or "No assessment available."
+    )
 
 
 def render_business_health_cards(business_health):
@@ -1732,9 +1748,18 @@ def render_business_health_cards(business_health):
                 )
 
 
-def format_overview_value(value):
+def format_overview_value(value, compact=False):
     if value is None:
         return "Not available"
+
+    if compact and isinstance(value, (int, float)):
+        absolute_value = abs(value)
+        compact_units = ((1_000_000_000, "B"), (1_000_000, "M"))
+
+        for divisor, suffix in compact_units:
+            if absolute_value >= divisor:
+                formatted_value = f"{value / divisor:,.2f}".rstrip("0").rstrip(".")
+                return f"{formatted_value}{suffix}"
 
     if isinstance(value, float):
         return f"{value:,.2f}"
@@ -1763,7 +1788,7 @@ def get_overview_kpis(profile):
             if value is not None:
                 kpis.append({
                     "label": label,
-                    "value": format_overview_value(value),
+                    "value": format_overview_value(value, compact=True),
                     "context": str(column)
                 })
                 break
@@ -1772,7 +1797,7 @@ def get_overview_kpis(profile):
     for column, value in customer_metrics.get("unique_counts", {}).items():
         kpis.append({
             "label": "Customers",
-            "value": format_overview_value(value),
+            "value": format_overview_value(value, compact=True),
             "context": str(column)
         })
         break
@@ -1780,16 +1805,52 @@ def get_overview_kpis(profile):
     if len(kpis) < 4:
         kpis.append({
             "label": "Records",
-            "value": format_overview_value(profile.get("rows", 0)),
+            "value": format_overview_value(profile.get("rows", 0), compact=True),
             "context": "Dataset"
         })
 
     return kpis[:4]
 
 
-def render_overview(profile, business_health, business_insights, executive_priorities):
-    st.subheader("Overview")
-    st.caption("A concise view of what is happening and where to focus next.")
+def get_overview_navigation_areas():
+    return list(BUSINESS_AREA_CONFIG)
+
+
+def select_business_area(area):
+    st.session_state.main_navigation = area
+
+
+def render_explore_business_navigation():
+    st.subheader("Explore Your Business")
+    st.caption("Choose an area to investigate in more detail.")
+
+    navigation_columns = st.columns(len(BUSINESS_AREA_CONFIG))
+    for column, area in zip(navigation_columns, get_overview_navigation_areas()):
+        with column:
+            st.caption(BUSINESS_AREA_CONFIG[area]["description"])
+            st.button(
+                area,
+                key=f"overview_navigate_{area}",
+                on_click=select_business_area,
+                args=(area,),
+                use_container_width=True
+            )
+
+
+def render_overview(
+    profile,
+    business_health,
+    business_insights,
+    executive_priorities,
+    analysis_catalog,
+    executive_action_plan,
+    brief_name
+):
+    st.header("How is your business doing?")
+    st.caption("A quick view of your business performance and what deserves attention.")
+    st.caption(
+        f"{profile.get('rows', 0):,} records - {profile.get('columns', 0):,} columns"
+    )
 
     kpis = get_overview_kpis(profile)
     kpi_columns = st.columns(4)
@@ -1798,74 +1859,51 @@ def render_overview(profile, business_health, business_insights, executive_prior
         with column:
             st.metric(kpi["label"], kpi["value"], help=kpi["context"])
 
-    overview_columns = st.columns(2)
+    st.subheader("Business Health")
+    render_business_health_cards(business_health)
 
-    with overview_columns[0]:
-        st.markdown("**What needs attention**")
-        attention_items = [
-            health
-            for health in business_health.values()
-            if health.get("status") == "attention"
-        ]
+    st.subheader("What Needs Attention")
+    render_executive_priority_cards(executive_priorities, analysis_catalog)
 
-        if attention_items:
-            for health in attention_items[:2]:
-                render_card(
-                    health.get("label", "Business area"),
-                    html.escape(summarize_one_line(health.get("reason"))),
-                    accent="#dc2626"
-                )
-        elif executive_priorities:
-            priority = executive_priorities[0]
-            render_card(
-                priority.get("title", "Priority"),
-                html.escape(summarize_one_line(priority.get("reason"))),
-                accent="#f59e0b"
-            )
-        else:
-            st.caption("No immediate attention area was identified.")
+    st.subheader("Key Business Insight")
+    if business_insights:
+        render_key_business_insight(business_insights[0])
+    elif executive_priorities:
+        priority = executive_priorities[0]
+        render_key_business_insight({
+            "title": priority.get("title", "Recommended focus"),
+            "finding": priority.get("reason", "No summary available.")
+        })
+    else:
+        render_key_business_insight()
 
-    with overview_columns[1]:
-        st.markdown("**Key business insight**")
-        if business_insights:
-            insight = business_insights[0]
-            insight_text = insight.get("finding") or insight.get("title")
-            render_card(
-                insight.get("title", "Business insight"),
-                html.escape(summarize_one_line(insight_text)),
-                accent="#5b9cff"
-            )
-        elif executive_priorities:
-            priority = executive_priorities[0]
-            render_card(
-                priority.get("title", "Recommended focus"),
-                html.escape(summarize_one_line(priority.get("reason"))),
-                accent="#5b9cff"
-            )
-        else:
-            st.caption("More business context will appear as the dataset supports it.")
+    action_heading, brief_action = st.columns([4, 1])
+    with action_heading:
+        st.subheader("Recommended Actions")
+    with brief_action:
+        st.download_button(
+            "Download Executive Brief",
+            data=build_executive_brief(profile),
+            file_name=f"{brief_name}_executive_brief.md",
+            mime="text/markdown",
+            key="executive_brief_download",
+            use_container_width=True
+        )
+    render_executive_action_plan_cards(executive_action_plan)
+
+    render_explore_business_navigation()
 
 
-def render_executive_priority_card(priority, analyses_by_id):
-    analysis = analyses_by_id.get(priority.get("analysis_id"), {})
+def get_executive_priority_display(priority):
     title = priority.get("title", "Recommended Analysis")
-    reason = priority.get("reason", "Helps management decide where to focus first.")
-    recommended_chart = format_chart_name(analysis.get("preferred_chart"))
-    business_value = format_business_value(priority.get("business_value"))
+    return f"#{priority.get('priority')} {title}"
+
+
+def render_executive_priority_card(priority):
 
     render_card(
-        f"#{priority.get('priority')} {title}",
-        (
-            "<div style='display:grid;gap:0.35rem;'>"
-            "<div style='white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
-            f"{html.escape(summarize_one_line(reason))}</div>"
-            "<div style='display:flex;gap:0.75rem;flex-wrap:wrap;"
-            "color:rgba(226,232,240,0.68);font-size:0.86rem;'>"
-            f"<span>Value: {html.escape(business_value)}</span>"
-            f"<span>Chart: {html.escape(recommended_chart)}</span>"
-            "</div>"
-            "</div>"
-        ),
+        get_executive_priority_display(priority),
+        "",
         accent="#2563eb"
     )
 
@@ -1875,17 +1913,14 @@ def render_executive_priority_cards(executive_priorities, analysis_catalog):
         st.write("No executive priorities available.")
         return
 
-    analyses_by_id = get_analysis_by_id(analysis_catalog)
     top_priorities = executive_priorities[:3]
     remaining_priorities = executive_priorities[3:]
 
     for priority in top_priorities:
-        render_executive_priority_card(priority, analyses_by_id)
+        render_executive_priority_card(priority)
 
     if remaining_priorities:
-        with st.expander("See more analyses"):
-            for priority in remaining_priorities:
-                render_executive_priority_card(priority, analyses_by_id)
+        st.caption("Additional priorities are available in the relevant business areas.")
 
 
 def render_executive_action_plan_cards(executive_action_plan):
@@ -1893,7 +1928,9 @@ def render_executive_action_plan_cards(executive_action_plan):
         st.caption("No deterministic action plan is available for this dataset yet.")
         return
 
-    for action in executive_action_plan:
+    visible_actions = executive_action_plan[:3]
+
+    for action in visible_actions:
         supporting_metrics = action.get("supporting_metrics", {})
         metrics_html = "".join(
             (
@@ -1925,6 +1962,9 @@ def render_executive_action_plan_cards(executive_action_plan):
             ),
             accent="#f59e0b"
         )
+
+    if len(executive_action_plan) > len(visible_actions):
+        st.caption("Additional recommended actions are included in the Executive Brief.")
 
 
 def get_available_analysis_options(available_analyses):
@@ -2290,348 +2330,32 @@ if uploaded_file is not None:
             )
         st.stop()
 
-    st.subheader("Dataset Profile")
-    col1, col2, col3, col4 = st.columns(4)
-    with col1:
-        st.metric(
-            "Rows",
-            profile["rows"]
-        )
-
-    with col2:
-        st.metric(
-            "Columns",
-            profile["columns"]
-        )
-
-    with col3:
-        st.metric(
-            "Missing Values",
-            profile["null_count"]
-        )
-
-    with col4:
-        st.metric(
-            "Duplicate Rows",
-            profile["duplicate_count"]
-        )
-
     business_diagnosis = profile.get("business_diagnosis", {})
     dataset_type = business_diagnosis.get("dataset_type")
     domain_is_supported = is_supported_domain(dataset_type)
     business_metrics = profile.get("business_metrics", {})
     business_health = profile.get("business_health", {})
     business_insights = profile.get("business_insights", [])
-    available_analyses = profile.get("available_analyses", [])
     executive_priorities = profile.get("executive_priorities", [])
     analysis_catalog = get_analysis_catalog()
-    available_analysis_count = sum(
-        1
-        for analysis in available_analyses
-        if analysis.get("available")
-    )
-    recommended_catalog_analysis, recommended_resolved_analysis = get_recommended_analysis(
-        executive_priorities,
-        analysis_catalog,
-        available_analyses
-    )
-    recommended_catalog_analysis = recommended_catalog_analysis or {}
-    recommended_resolved_analysis = recommended_resolved_analysis or {}
-
+    brief_name = uploaded_file.name.rsplit(".", 1)[0].strip() or "insightflow"
     render_overview(
         profile,
         business_health,
         business_insights,
-        executive_priorities
+        executive_priorities,
+        analysis_catalog,
+        profile.get("executive_action_plan", []),
+        brief_name
     )
-
-    st.subheader("Executive Summary")
-    summary_col1, summary_col2, summary_col3, summary_col4 = st.columns(4)
-
-    with summary_col1:
-        st.metric(
-            "Business Type",
-            format_dataset_type(business_diagnosis.get("dataset_type"))
-        )
-
-    with summary_col2:
-        st.metric(
-            "Analysis Readiness",
-            format_readiness(business_diagnosis.get("analysis_readiness"))
-        )
-
-    with summary_col3:
-        st.metric(
-            "Available Analyses",
-            available_analysis_count
-        )
-
-    with summary_col4:
-        st.metric(
-            "Recommended First Analysis",
-            recommended_catalog_analysis.get("title", "None")
-        )
-
-    st.write("This dataset contains information about:")
-    render_badges(business_diagnosis.get("business_areas", []))
-
-    if not business_diagnosis.get("business_areas"):
-        st.caption("Business areas could not be identified from this dataset yet.")
-
-    warnings = business_diagnosis.get("warnings", [])
-
-    if warnings:
-        with st.expander("Warnings"):
-            for warning in warnings:
-                st.warning(warning.get("message", "Review this dataset before analysis."))
 
     if not domain_is_supported:
         st.info(
             "Business recommendations are not yet available for this domain. "
-            "You can still review the dataset profile, summary, charts, and ask questions."
+            "You can still review the available overview and ask questions."
         )
 
-    if domain_is_supported:
-        st.subheader("Business Health")
-        render_business_health_cards(business_health)
-
-        st.subheader("Business Insights")
-        render_business_insight_cards(business_insights)
-
-        st.subheader("Advanced Retail Intelligence")
-        visible_advanced_retail_insights = get_visible_advanced_retail_insights(profile)
-        render_advanced_retail_insight_cards(visible_advanced_retail_insights)
-        if profile.get("advanced_retail_insights") and not visible_advanced_retail_insights:
-            render_see_pro(
-                "advanced_retail_pro",
-                "Unlock deeper retail intelligence",
-                "Pro will add richer retail explanations and decision support here."
-            )
-
-        st.subheader("Executive Priorities")
-        render_executive_priority_cards(executive_priorities, analysis_catalog)
-
-        st.subheader("Executive Action Plan")
-        render_executive_action_plan_cards(
-            profile.get("executive_action_plan", [])
-        )
-
-    brief_name = uploaded_file.name.rsplit(".", 1)[0].strip() or "insightflow"
-    st.download_button(
-        "Download Executive Brief",
-        data=build_executive_brief(profile),
-        file_name=f"{brief_name}_executive_brief.md",
-        mime="text/markdown"
-    )
-
-    st.subheader("Charts")
-    available_analysis_options = get_available_analysis_options(available_analyses)
-    selected_catalog_analysis = recommended_catalog_analysis
-    selected_resolved_analysis = recommended_resolved_analysis
-
-    if available_analysis_options:
-        recommended_analysis_id = recommended_catalog_analysis.get("id")
-        option_ids = [
-            analysis.get("id")
-            for analysis in available_analysis_options
-        ]
-        selected_resolved_analysis = st.selectbox(
-            "Recommended First Analysis",
-            available_analysis_options,
-            index=get_column_index(option_ids, recommended_analysis_id),
-            format_func=format_analysis_option
-        )
-        selected_catalog_analysis = get_analysis_by_id(analysis_catalog).get(
-            selected_resolved_analysis.get("id"),
-            selected_resolved_analysis
-        )
-
-    if selected_catalog_analysis:
-        render_card(
-            selected_catalog_analysis.get("title", "Recommended Analysis"),
-            (
-                "<div style='white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
-                f"{html.escape(selected_catalog_analysis.get('business_question', ''))}"
-                "</div>"
-            ),
-            accent="#0ea5e9"
-        )
-
-    chart_names = {
-        "line": "Line",
-        "bar": "Bar",
-        "scatter": "Scatter",
-        "histogram": "Histogram"
-    }
-    preferred_chart = selected_catalog_analysis.get("preferred_chart")
-    selected_chart_type = profile["recommended_chart"]
-    scatter_x_column = get_matched_column(
-        selected_resolved_analysis or {},
-        "metrics",
-        "discount"
-    )
-    scatter_y_column = get_matched_column(
-        selected_resolved_analysis or {},
-        "metrics",
-        "profitability"
-    )
-
-    if preferred_chart == "line" and profile.get("date_column") and meaningful_numeric:
-        selected_chart_type = "line"
-    elif preferred_chart == "bar" and meaningful_categorical and meaningful_numeric:
-        selected_chart_type = "bar"
-    elif preferred_chart == "scatter" and scatter_x_column and scatter_y_column:
-        selected_chart_type = "scatter"
-    elif preferred_chart == "histogram" and meaningful_numeric:
-        selected_chart_type = "histogram"
-
-    chart_context = {
-        "analysis": selected_catalog_analysis.get("title"),
-        "business_question": selected_catalog_analysis.get("business_question"),
-        "chart_type": format_chart_name(selected_chart_type)
-    }
-
-    if selected_chart_type is not None:
-
-        st.write(
-            f"Recommended chart: {chart_names[selected_chart_type]}"
-        )
-
-    if selected_chart_type == "line":
-
-        if meaningful_numeric:
-            preferred_metric = get_first_matched_column(
-                selected_resolved_analysis or {},
-                "metrics"
-            )
-
-            selected_column = st.selectbox(
-                "Choose a business metric",
-                meaningful_numeric,
-                index=get_column_index(meaningful_numeric, preferred_metric)
-            )
-
-            line_df = aggregate_metric_by_date(
-                df,
-                profile["date_column"],
-                selected_column
-            )
-            chart_context.update({
-                "dimension": profile["date_column"],
-                "metric": selected_column,
-                "aggregation": "sum"
-            })
-            fig = create_line_chart(
-                line_df,
-                x_col=profile["date_column"],
-                y_col=selected_column
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-        else:
-
-            st.warning(
-                "A chart cannot be recommended for this dataset yet."
-            )
-
-    elif selected_chart_type == "bar":
-
-        if meaningful_categorical and meaningful_numeric:
-            preferred_dimension = get_first_matched_column(
-                selected_resolved_analysis or {},
-                "dimensions"
-            )
-            preferred_metric = get_first_matched_column(
-                selected_resolved_analysis or {},
-                "metrics"
-            )
-
-            category_column = st.selectbox(
-                "Choose a category",
-                meaningful_categorical,
-                index=get_column_index(meaningful_categorical, preferred_dimension)
-            )
-
-            numeric_column = st.selectbox(
-                "Choose a business metric",
-                meaningful_numeric,
-                index=get_column_index(meaningful_numeric, preferred_metric)
-            )
-            bar_df = aggregate_metric_by_category(
-                df,
-                category_column,
-                numeric_column
-            )
-            chart_context.update({
-                "dimension": category_column,
-                "metric": numeric_column,
-                "aggregation": "sum"
-            })
-            fig = create_bar_chart(
-                bar_df,
-                x_col=category_column,
-                y_col=numeric_column
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-        else:
-
-            st.warning(
-                "A chart cannot be recommended for this dataset yet."
-            )
-
-    elif selected_chart_type == "scatter":
-
-        if scatter_x_column and scatter_y_column:
-            chart_context.update({
-                "dimension": scatter_x_column,
-                "metric": scatter_y_column
-            })
-            fig = create_scatter_chart(
-                df,
-                x_col=scatter_x_column,
-                y_col=scatter_y_column
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-        else:
-
-            st.warning(
-                "A chart cannot be recommended for this dataset yet."
-            )
-
-    elif selected_chart_type == "histogram":
-
-        if meaningful_numeric:
-
-            numeric_column = meaningful_numeric[0]
-            chart_context.update({
-                "metric": numeric_column
-            })
-
-            fig = create_histogram(
-                df,
-                column=numeric_column
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-        else:
-
-            st.warning(
-                "A chart cannot be recommended for this dataset yet."
-            )
-
-    else:
-
-        st.warning(
-            "A chart cannot be recommended for this dataset yet."
-        )
-
-    st.subheader("AI Assistant")
+    st.subheader("Ask InsightFlow")
     st.caption(
         "Mock Mode - deterministic InsightFlow responses"
         if get_current_plan() == FREE_PLAN
@@ -2682,8 +2406,7 @@ if uploaded_file is not None:
             answer_question(
                 question.strip(),
                 profile,
-                conversation_manager=st.session_state.ai_conversation_manager,
-                chart_context=chart_context
+                conversation_manager=st.session_state.ai_conversation_manager
             )
             st.session_state.ai_questions_used = ai_questions_used + 1
             answer_generated = True

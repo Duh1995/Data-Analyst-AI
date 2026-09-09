@@ -2,6 +2,10 @@ import unittest
 
 from app import (
     BUSINESS_AREA_CONFIG,
+    format_business_health_reason,
+    format_overview_value,
+    get_executive_priority_display,
+    get_overview_navigation_areas,
     get_overview_kpis,
     get_customer_analyses,
     get_customer_kpis,
@@ -30,6 +34,12 @@ class OverviewKpiTests(unittest.TestCase):
         )
         for config in BUSINESS_AREA_CONFIG.values():
             self.assertTrue(config["description"])
+
+    def test_overview_navigation_reuses_the_business_area_configuration(self):
+        self.assertEqual(
+            get_overview_navigation_areas(),
+            ["Sales", "Profitability", "Customers", "Products"]
+        )
 
     def test_overview_uses_available_business_metrics(self):
         profile = {
@@ -73,6 +83,38 @@ class OverviewKpiTests(unittest.TestCase):
             get_overview_kpis(profile),
             [{"label": "Records", "value": "3", "context": "Dataset"}]
         )
+
+    def test_overview_compacts_large_kpis_without_changing_small_values(self):
+        self.assertEqual(format_overview_value(7_839_935.78, compact=True), "7.84M")
+        self.assertEqual(format_overview_value(4_472_449_996, compact=True), "4.47B")
+        self.assertEqual(format_overview_value(51_290, compact=True), "51,290")
+        self.assertEqual(format_overview_value(795, compact=True), "795")
+
+    def test_health_presentation_keeps_known_states_and_uses_business_language(self):
+        self.assertEqual(
+            format_business_health_reason(
+                "Available sales metrics do not show negative averages."
+            ),
+            "Sales performance is currently showing no major negative signals."
+        )
+        self.assertEqual(
+            format_business_health_reason("No major data quality issues were detected."),
+            "No major data quality issues were detected."
+        )
+
+    def test_priority_display_excludes_ranking_metadata(self):
+        priority = {
+            "priority": 1,
+            "title": "Sales by Geography",
+            "business_value": "high",
+            "reason": "high business value; basic complexity.",
+            "preferred_chart": "bar"
+        }
+
+        displayed = get_executive_priority_display(priority)
+        self.assertEqual(displayed, "#1 Sales by Geography")
+        self.assertNotIn("business value", displayed)
+        self.assertNotIn("Chart", displayed)
 
     def test_sales_kpis_use_deterministic_values_and_adaptive_fallbacks(self):
         profile = {
