@@ -46,7 +46,10 @@ def build_recommendations(profile):
     return recommendations
 
 
-def build_business_knowledge(profile):
+def build_business_knowledge(profile, plan_name=None):
+    from src.executive_action_planner import get_visible_executive_action_plan
+    from src.product_plan import has_plan_feature
+
     if not is_business_knowledge_supported(profile):
         return {
             "summary": build_summary(profile),
@@ -63,8 +66,15 @@ def build_business_knowledge(profile):
         "summary": build_summary(profile),
         "health": profile.get("business_health", {}),
         "insights": profile.get("business_insights", []),
-        "advanced_retail_insights": profile.get("advanced_retail_insights", []),
-        "executive_action_plan": profile.get("executive_action_plan", []),
+        "advanced_retail_insights": (
+            profile.get("advanced_retail_insights", [])
+            if has_plan_feature("advanced_retail_intelligence_full", plan_name)
+            else []
+        ),
+        "executive_action_plan": get_visible_executive_action_plan(
+            profile.get("executive_action_plan", []),
+            plan_name
+        ),
         "recommendations": build_recommendations(profile),
         "priorities": profile.get("executive_priorities", []),
         "key_metrics": profile.get("business_metrics", {})

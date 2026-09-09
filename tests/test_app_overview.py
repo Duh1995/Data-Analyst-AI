@@ -5,6 +5,7 @@ from app import (
     format_business_health_reason,
     format_overview_value,
     get_executive_priority_display,
+    get_overview_metric_label,
     get_overview_navigation_areas,
     get_overview_kpis,
     get_customer_analyses,
@@ -64,7 +65,7 @@ class OverviewKpiTests(unittest.TestCase):
         self.assertEqual(
             get_overview_kpis(profile),
             [
-                {"label": "Sales", "value": "1,250.50", "context": "Revenue"},
+                {"label": "Revenue", "value": "1,250.50", "context": "Revenue"},
                 {"label": "Profit", "value": "320", "context": "Profit"},
                 {"label": "Customers", "value": "8", "context": "Customer ID"},
                 {"label": "Records", "value": "12", "context": "Dataset"}
@@ -83,6 +84,32 @@ class OverviewKpiTests(unittest.TestCase):
             get_overview_kpis(profile),
             [{"label": "Records", "value": "3", "context": "Dataset"}]
         )
+
+    def test_overview_preserves_profit_margin_and_revenue_metric_semantics(self):
+        self.assertEqual(
+            get_overview_metric_label("profitability", "Profit", None),
+            "Profit"
+        )
+        self.assertEqual(
+            get_overview_metric_label("profitability", "Margin", None),
+            "Margin"
+        )
+        self.assertEqual(
+            get_overview_metric_label("sales", "Revenue", "Sales"),
+            "Revenue"
+        )
+
+    def test_overview_kpis_do_not_present_margin_as_profit(self):
+        profile = {
+            "rows": 4,
+            "business_metrics": {
+                "profitability": {
+                    "metrics_by_column": {"Margin": {"total": 0.24}}
+                }
+            }
+        }
+
+        self.assertEqual(get_overview_kpis(profile)[0]["label"], "Margin")
 
     def test_overview_compacts_large_kpis_without_changing_small_values(self):
         self.assertEqual(format_overview_value(7_839_935.78, compact=True), "7.84M")

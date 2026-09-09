@@ -28,6 +28,7 @@ from src.product_plan import (
     get_plan_display_name,
     has_plan_feature
 )
+from src.executive_action_planner import get_visible_executive_action_plan
 
 
 st.set_page_config(
@@ -1551,14 +1552,20 @@ def summarize_one_line(text):
     return str(text).split(". ")[0].strip().rstrip(".") + "."
 
 
-def build_executive_brief(profile):
+def build_executive_brief(profile, plan_name=None):
     diagnosis = profile.get("business_diagnosis", {})
     business_health = profile.get("business_health", {})
     business_insights = profile.get("business_insights", [])
-    advanced_retail_insights = profile.get("advanced_retail_insights", [])
+    advanced_retail_insights = get_visible_advanced_retail_insights(
+        profile,
+        plan_name
+    )
     business_metrics = profile.get("business_metrics", {})
     priorities = profile.get("executive_priorities", [])
-    action_plan = profile.get("executive_action_plan", [])
+    action_plan = get_visible_executive_action_plan(
+        profile.get("executive_action_plan", []),
+        plan_name
+    )
     lines = [
         "# InsightFlow Executive Brief",
         "",
@@ -1770,13 +1777,28 @@ def format_overview_value(value, compact=False):
     return str(value)
 
 
+def get_overview_metric_label(area, column, default_label):
+    normalized_column = str(column).lower()
+
+    if area == "profitability":
+        if "margin" in normalized_column and "profit" not in normalized_column:
+            return "Margin"
+        if "profit" in normalized_column:
+            return "Profit"
+
+    if area == "sales" and "revenue" in normalized_column:
+        return "Revenue"
+
+    return default_label or str(column)
+
+
 def get_overview_kpis(profile):
     business_metrics = profile.get("business_metrics", {})
     kpis = []
 
     metric_sources = [
         ("sales", "Sales", "total"),
-        ("profitability", "Profit", "total")
+        ("profitability", None, "total")
     ]
 
     for area, label, value_key in metric_sources:
@@ -1787,7 +1809,7 @@ def get_overview_kpis(profile):
             value = values.get(value_key)
             if value is not None:
                 kpis.append({
-                    "label": label,
+                    "label": get_overview_metric_label(area, column, label),
                     "value": format_overview_value(value, compact=True),
                     "context": str(column)
                 })
@@ -1889,7 +1911,9 @@ def render_overview(
             key="executive_brief_download",
             use_container_width=True
         )
-    render_executive_action_plan_cards(executive_action_plan)
+    render_executive_action_plan_cards(
+        get_visible_executive_action_plan(executive_action_plan)
+    )
 
     render_explore_business_navigation()
 

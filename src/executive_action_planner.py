@@ -103,7 +103,8 @@ def make_action(
     reasoning,
     related_business_insight=None,
     related_priority=None,
-    supporting_metrics=None
+    supporting_metrics=None,
+    required_feature=None
 ):
     return {
         "title": title,
@@ -115,7 +116,8 @@ def make_action(
         "reasoning": reasoning,
         "related_business_insight": related_business_insight,
         "related_priority": related_priority,
-        "supporting_metrics": supporting_metrics or {}
+        "supporting_metrics": supporting_metrics or {},
+        "required_feature": required_feature
     }
 
 
@@ -170,31 +172,8 @@ def build_discount_action(business_knowledge):
             "high_discount_average_profit": metrics.get("high_discount_average_profit"),
             "profit_difference": metrics.get("profit_difference"),
             "effectiveness": metrics.get("effectiveness")
-        }
-    )
-
-
-def build_product_inventory_action(business_knowledge):
-    insights = business_knowledge.get("insights", [])
-    priorities = business_knowledge.get("priorities", [])
-    product_insight = get_insight(insights, ["product", "opportunity"])
-
-    if not product_insight:
-        return None
-
-    supporting_metrics = product_insight.get("supporting_metrics", {})
-    product_name = next(iter(supporting_metrics), "the strongest product category")
-
-    return make_action(
-        f"Prioritize {product_name} inventory",
-        "One product category is identified as the strongest sales contributor.",
-        "Prioritize inventory, merchandising and campaign focus around the strongest category.",
-        "High",
-        "Medium",
-        "The action is supported by a Product Opportunity business insight.",
-        related_business_insight=product_insight,
-        related_priority=find_priority(priorities, ["product", "category"]),
-        supporting_metrics=supporting_metrics
+        },
+        required_feature="advanced_retail_intelligence_full"
     )
 
 
@@ -218,33 +197,6 @@ def build_profitability_action(business_knowledge):
         "The action is supported by a Profitability Risk business insight.",
         related_business_insight=profitability_insight,
         related_priority=find_priority(priorities, ["profitability", "product"]),
-        supporting_metrics=supporting_metrics
-    )
-
-
-def build_region_action(business_knowledge):
-    insights = business_knowledge.get("insights", [])
-    priorities = business_knowledge.get("priorities", [])
-    revenue_insight = (
-        get_insight(insights, ["revenue", "concentration"])
-        or get_insight(insights, ["strongest", "market"])
-    )
-
-    if not revenue_insight:
-        return None
-
-    supporting_metrics = revenue_insight.get("supporting_metrics", {})
-    region_name = next(iter(supporting_metrics), "the leading region")
-
-    return make_action(
-        f"Increase investment in {region_name}",
-        "One market is identified as the primary revenue driver.",
-        "Protect the leading market while using it as a reference for commercial execution.",
-        "Medium",
-        "Medium",
-        "The action is supported by revenue concentration evidence in Business Insights.",
-        related_business_insight=revenue_insight,
-        related_priority=find_priority(priorities, ["geography"]),
         supporting_metrics=supporting_metrics
     )
 
@@ -298,7 +250,8 @@ def build_product_dependency_action(business_knowledge):
             "dependency_name": metrics.get("dependency_name"),
             "dependency_share": metrics.get("dependency_share"),
             "dependency_level": metrics.get("dependency_level")
-        }
+        },
+        required_feature="advanced_retail_intelligence_full"
     )
 
 
@@ -330,7 +283,8 @@ def build_customer_dependency_action(business_knowledge):
             "dependency_name": metrics.get("dependency_name"),
             "dependency_share": metrics.get("dependency_share"),
             "dependency_level": metrics.get("dependency_level")
-        }
+        },
+        required_feature="advanced_retail_intelligence_full"
     )
 
 
@@ -342,8 +296,6 @@ def build_executive_action_plan(business_knowledge):
         build_discount_action,
         build_profitability_action,
         build_product_dependency_action,
-        build_product_inventory_action,
-        build_region_action,
         build_customer_dependency_action,
         build_customer_segment_action
     ]
@@ -356,3 +308,14 @@ def build_executive_action_plan(business_knowledge):
             actions.append(action)
 
     return rank_actions(actions)
+
+
+def get_visible_executive_action_plan(executive_action_plan, plan_name=None):
+    from src.product_plan import has_plan_feature
+
+    return [
+        action
+        for action in executive_action_plan or []
+        if not action.get("required_feature")
+        or has_plan_feature(action["required_feature"], plan_name)
+    ]
