@@ -25,7 +25,8 @@ from src.product_plan import (
     PRO_PLAN,
     can_consume_usage,
     get_current_plan,
-    get_plan_display_name
+    get_plan_display_name,
+    has_plan_feature
 )
 
 
@@ -281,6 +282,13 @@ def render_analysis_coverage(area, has_analysis=False, missing_concepts=None):
         f"could only provide a limited analysis of {area.lower()}."
         f"{missing_text}"
     )
+
+
+def get_visible_advanced_retail_insights(profile, plan_name=None):
+    if not has_plan_feature("advanced_retail_intelligence_full", plan_name):
+        return []
+
+    return profile.get("advanced_retail_insights", [])
 
 
 def render_custom_analysis_entry(key):
@@ -952,10 +960,10 @@ def render_customer_advanced_card(analysis):
     return True
 
 
-def get_customer_advanced_analyses(profile):
+def get_customer_advanced_analyses(profile, plan_name=None):
     return [
         analysis
-        for analysis in profile.get("advanced_retail_insights", [])
+        for analysis in get_visible_advanced_retail_insights(profile, plan_name)
         if analysis.get("analysis_id") in {
             "customer_concentration",
             "customer_dependency"
@@ -1078,7 +1086,7 @@ def get_product_analyses(available_analyses, analysis_catalog):
     return selected[:4]
 
 
-def get_product_advanced_analyses(profile):
+def get_product_advanced_analyses(profile, plan_name=None):
     preferred_titles = (
         "Product Dependency",
         "ABC Classification",
@@ -1088,7 +1096,7 @@ def get_product_advanced_analyses(profile):
     )
     available = [
         analysis
-        for analysis in profile.get("advanced_retail_insights", [])
+        for analysis in get_visible_advanced_retail_insights(profile, plan_name)
         if any(
             str(analysis.get("title", "")).startswith(prefix)
             for prefix in preferred_titles
@@ -1119,12 +1127,12 @@ def get_product_advanced_analyses(profile):
     return selected
 
 
-def get_product_page_analyses(profile, analysis_catalog):
+def get_product_page_analyses(profile, analysis_catalog, plan_name=None):
     catalog_analyses = get_product_analyses(
         profile.get("available_analyses", []),
         analysis_catalog
     )
-    advanced_analyses = get_product_advanced_analyses(profile)
+    advanced_analyses = get_product_advanced_analyses(profile, plan_name)
     selected_catalog = [
         analysis
         for analysis in catalog_analyses
@@ -1229,6 +1237,26 @@ def get_product_kpis(profile):
     return kpis[:3]
 
 
+def get_product_scope_message(profile):
+    has_category_analysis = any(
+        analysis.get("id") in {
+            "sales_by_product_category",
+            "profitability_by_product_category",
+            "quantity_by_product_category"
+        }
+        and analysis.get("available")
+        for analysis in profile.get("available_analyses", [])
+    )
+
+    if has_category_analysis:
+        return (
+            "Product analysis is currently based on product category data "
+            "available in this dataset."
+        )
+
+    return None
+
+
 def render_product_analysis_card(df, analysis):
     matched_concepts = analysis.get("matched_concepts", {})
     metric_column = next(
@@ -1253,7 +1281,7 @@ def render_product_analysis_card(df, analysis):
     ).head(10)
     title = analysis.get("title", "Product performance")
     if analysis.get("id") == "sales_by_product_category":
-        title = "Top Products by Revenue"
+        title = "Top Product Categories by Revenue"
     elif analysis.get("id") == "profitability_by_product_category":
         title = "Profit by Product Category"
     elif analysis.get("id") == "quantity_by_product_category":
@@ -1341,6 +1369,9 @@ def render_products_page(df, profile, dataset_name):
     st.header("Products")
     st.caption("Which products matter most to the business?")
     st.caption("Understand product performance, concentration, and where your portfolio deserves attention.")
+    scope_message = get_product_scope_message(profile)
+    if scope_message:
+        st.caption(scope_message)
 
     kpis = get_product_kpis(profile)
     kpi_columns = st.columns(3)
@@ -2368,10 +2399,9 @@ if uploaded_file is not None:
         render_business_insight_cards(business_insights)
 
         st.subheader("Advanced Retail Intelligence")
-        render_advanced_retail_insight_cards(
-            profile.get("advanced_retail_insights", [])
-        )
-        if profile.get("advanced_retail_insights"):
+        visible_advanced_retail_insights = get_visible_advanced_retail_insights(profile)
+        render_advanced_retail_insight_cards(visible_advanced_retail_insights)
+        if profile.get("advanced_retail_insights") and not visible_advanced_retail_insights:
             render_see_pro(
                 "advanced_retail_pro",
                 "Unlock deeper retail intelligence",

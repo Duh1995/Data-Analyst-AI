@@ -7,15 +7,95 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.ai.provider_registry import create_provider
+from src.ai.context_builder import build_ai_context
 from src.ai.providers.anthropic_provider import AnthropicProvider
 from src.ai.providers.base_provider import AIProvider
 from src.ai.providers.gemini_provider import GeminiProvider
 from src.ai.providers.mock_provider import MockProvider
 from src.ai.providers.openai_provider import OpenAIProvider
-from src.qa import answer_question
+from src.qa import answer_question, get_suggested_questions
 
 
 class TestProviderArchitecture(unittest.TestCase):
+    def test_free_ai_context_excludes_advanced_retail_details(self):
+        business_knowledge = {
+            "summary": {"dataset_type": "transactional_sales_dataset"},
+            "advanced_retail_insights": [
+                {"title": "Secret Product Dependency", "findings": ["Hidden finding"]}
+            ]
+        }
+
+        context = build_ai_context(business_knowledge, plan_name="free")
+
+        self.assertNotIn("Secret Product Dependency", context)
+        self.assertNotIn("Hidden finding", context)
+
+    def test_mock_provider_does_not_leak_hidden_advanced_details_in_free(self):
+        profile = {
+            "business_knowledge": {
+                "summary": {"dataset_type": "transactional_sales_dataset"},
+                "health": {},
+                "insights": [],
+                "advanced_retail_insights": [
+                    {"title": "Secret Product Dependency", "findings": ["Hidden finding"]}
+                ],
+                "recommendations": [],
+                "priorities": [],
+                "executive_action_plan": [],
+                "key_metrics": {}
+            }
+        }
+
+        with patch.dict(os.environ, {"INSIGHTFLOW_PLAN": "free"}):
+            answer = answer_question(
+                "What is my product performance?",
+                profile,
+                provider=MockProvider()
+            )
+
+        self.assertNotIn("Secret Product Dependency", answer)
+        self.assertNotIn("Hidden finding", answer)
+
+    def test_pro_ai_context_keeps_advanced_retail_details(self):
+        business_knowledge = {
+            "summary": {"dataset_type": "transactional_sales_dataset"},
+            "advanced_retail_insights": [
+                {"title": "Product Dependency", "findings": ["Top category concentration"]}
+            ]
+        }
+
+        context = build_ai_context(business_knowledge, plan_name="pro")
+
+        self.assertIn("Product Dependency", context)
+        self.assertIn("Top category concentration", context)
+
+    def test_ai_suggestions_only_reference_existing_recommendations(self):
+        base = {
+            "summary": {"dataset_type": "transactional_sales_dataset"},
+            "insights": [],
+            "health": {}
+        }
+
+        for count in range(4):
+            knowledge = {
+                **base,
+                "recommendations": [
+                    {"recommendation": f"Recommendation {index}"}
+                    for index in range(1, count + 1)
+                ],
+                "priorities": []
+            }
+            suggestions = get_suggested_questions(knowledge)
+            references = [
+                int(suggestion.rsplit(" ", 1)[-1].rstrip("."))
+                for suggestion in suggestions
+                if suggestion.startswith("Explain recommendation ")
+            ]
+            self.assertTrue(all(reference <= count for reference in references))
+            if count == 0:
+                self.assertFalse(references)
+            if count == 1:
+                self.assertNotIn("Explain recommendation 2.", suggestions)
     def test_all_providers_implement_base_provider(self):
         for provider_class in [
             MockProvider,

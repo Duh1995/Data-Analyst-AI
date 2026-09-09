@@ -10,12 +10,16 @@ from app import (
     get_product_advanced_analyses,
     get_product_kpis,
     get_product_page_analyses,
+    get_product_scope_message,
+    get_visible_advanced_retail_insights,
     get_profitability_analyses,
     get_profitability_kpis,
     get_sales_analyses,
     get_sales_kpis
 )
 from src.analysis_catalog import get_analysis_catalog
+from src.product_plan import PRO_PLAN
+from src.profiler import generate_insights
 
 
 class OverviewKpiTests(unittest.TestCase):
@@ -209,7 +213,7 @@ class OverviewKpiTests(unittest.TestCase):
         }
 
         self.assertEqual(
-            [analysis["analysis_id"] for analysis in get_customer_advanced_analyses(profile)],
+            [analysis["analysis_id"] for analysis in get_customer_advanced_analyses(profile, PRO_PLAN)],
             ["customer_concentration", "customer_dependency"]
         )
 
@@ -242,6 +246,44 @@ class OverviewKpiTests(unittest.TestCase):
         self.assertEqual(kpis[0]["value"], "3")
         self.assertEqual(kpis[1]["label"], "Revenue")
         self.assertEqual(kpis[2]["label"], "Records")
+
+    def test_products_explain_category_level_scope(self):
+        profile = {
+            "available_analyses": [
+                {"id": "sales_by_product_category", "available": True}
+            ]
+        }
+
+        self.assertIn("product category", get_product_scope_message(profile).lower())
+
+    def test_free_hides_advanced_retail_details_while_pro_keeps_them(self):
+        profile = {
+            "advanced_retail_insights": [{"title": "Product Dependency"}]
+        }
+
+        self.assertEqual(
+            get_visible_advanced_retail_insights(profile, "free"),
+            []
+        )
+        self.assertEqual(
+            get_visible_advanced_retail_insights(profile, PRO_PLAN),
+            profile["advanced_retail_insights"]
+        )
+
+    def test_profiler_user_facing_insights_are_not_mojibake(self):
+        profile = {
+            "rows": 2,
+            "columns": 3,
+            "null_count": 0,
+            "possible_keys": [],
+            "numeric_columns": ["Revenue"],
+            "categorical_columns": ["Category"]
+        }
+
+        insights = " ".join(generate_insights(profile))
+
+        self.assertNotIn("Ã", insights)
+        self.assertIn("contém", insights)
 
     def test_product_analysis_selection_is_limited_to_supported_catalog_items(self):
         available = [
@@ -277,7 +319,7 @@ class OverviewKpiTests(unittest.TestCase):
         }
 
         self.assertEqual(
-            [analysis["analysis_id"] for analysis in get_product_advanced_analyses(profile)],
+            [analysis["analysis_id"] for analysis in get_product_advanced_analyses(profile, PRO_PLAN)],
             ["product_dependency", "abc_product category_revenue"]
         )
 
@@ -304,7 +346,8 @@ class OverviewKpiTests(unittest.TestCase):
 
         selected_catalog, selected_advanced = get_product_page_analyses(
             profile,
-            get_analysis_catalog()
+            get_analysis_catalog(),
+            PRO_PLAN
         )
         self.assertEqual(
             [analysis["id"] for analysis in selected_catalog],

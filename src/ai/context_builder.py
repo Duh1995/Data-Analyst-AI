@@ -183,8 +183,15 @@ def build_chart_context_lines(chart_context):
     ]
 
 
-def build_ai_context(business_knowledge, chart_context=None):
+def build_ai_context(business_knowledge, chart_context=None, plan_name=None):
     business_knowledge = business_knowledge or {}
+    from src.product_plan import has_plan_feature
+
+    advanced_retail_insights = (
+        business_knowledge.get("advanced_retail_insights", [])
+        if has_plan_feature("advanced_retail_intelligence_full", plan_name)
+        else []
+    )
 
     sections = [
         format_section(
@@ -202,7 +209,7 @@ def build_ai_context(business_knowledge, chart_context=None):
         format_section(
             "Advanced Retail Intelligence",
             build_advanced_retail_lines(
-                business_knowledge.get("advanced_retail_insights", [])
+                advanced_retail_insights
             )
         ),
         format_section(
@@ -228,7 +235,7 @@ def build_ai_context(business_knowledge, chart_context=None):
             (
                 build_metric_lines(business_knowledge.get("key_metrics", {}))
                 + build_advanced_retail_lines(
-                    business_knowledge.get("advanced_retail_insights", [])
+                    advanced_retail_insights
                 )
             )
         )

@@ -32,6 +32,12 @@ class ProductPlanTests(unittest.TestCase):
         self.assertTrue(has_plan_feature("mock_ai", FREE_PLAN))
         self.assertFalse(has_plan_feature("real_ai_providers", FREE_PLAN))
         self.assertTrue(has_plan_feature("real_ai_providers", PRO_PLAN))
+        self.assertFalse(
+            has_plan_feature("advanced_retail_intelligence_full", FREE_PLAN)
+        )
+        self.assertTrue(
+            has_plan_feature("advanced_retail_intelligence_full", PRO_PLAN)
+        )
 
     def test_free_limits_are_optional_and_configurable(self):
         with patch.dict(

@@ -42,8 +42,11 @@ def get_suggested_questions(business_knowledge):
     if any(keyword in insight_text for keyword in ["region", "market", "geography"]):
         suggestions.append("Which region deserves more investment?")
 
-    if business_knowledge.get("recommendations"):
-        suggestions.append("Explain recommendation two.")
+    recommendation_count = len(business_knowledge.get("recommendations", []))
+    for recommendation_number in range(1, min(recommendation_count, 2) + 1):
+        suggestions.append(
+            f"Explain recommendation {recommendation_number}."
+        )
 
     if business_knowledge.get("priorities"):
         suggestions.append("What should management focus on first?")
