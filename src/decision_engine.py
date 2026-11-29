@@ -226,8 +226,14 @@ def build_business_diagnosis(profile):
 
 def build_average_evidence(metric_group):
     evidence = []
+    metrics_by_column = metric_group.get("metrics_by_column", {})
+    selected = metric_group.get("selected_column")
+    metric_items = (
+        [(selected, metrics_by_column[selected])]
+        if selected in metrics_by_column else metrics_by_column.items()
+    )
 
-    for column, metrics in metric_group.get("metrics_by_column", {}).items():
+    for column, metrics in metric_items:
         if "average" in metrics:
             evidence.append({
                 "metric": column,
@@ -284,6 +290,25 @@ def assess_profitability_health(profile):
         }
 
     evidence = build_average_evidence(profitability_metrics)
+    reliability = profile.get("business_metrics", {}).get("profitability_reliability", {})
+
+    if reliability.get("status") == "insufficient_data":
+        return {
+            "status": "attention",
+            "reliability": "insufficiently_validated",
+            "reason": reliability.get("reason", "Profitability interpretation is insufficiently validated."),
+            "evidence": evidence,
+            "reliability_check": reliability
+        }
+
+    if reliability.get("status") == "unreliable":
+        return {
+            "status": "attention",
+            "reliability": "unreliable",
+            "reason": reliability.get("reason", "Profitability data contains material anomalies and cannot be reliably interpreted."),
+            "evidence": evidence,
+            "reliability_check": reliability
+        }
 
     negative_average_metrics = [
         item["metric"]
@@ -301,6 +326,7 @@ def assess_profitability_health(profile):
     if evidence:
         return {
             "status": "healthy",
+            "reliability": "not_flagged_by_available_checks",
             "reason": "Available profitability metrics do not show negative averages.",
             "evidence": evidence
         }

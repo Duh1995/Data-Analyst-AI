@@ -46,6 +46,27 @@ def build_recommendations(profile):
     return recommendations
 
 
+def qualify_advanced_profitability(analyses, business_health):
+    reliability = business_health.get("profitability", {}).get("reliability")
+    if reliability not in {"unreliable", "insufficiently_validated"}:
+        return analyses
+
+    qualified = []
+    for original in analyses:
+        analysis = dict(original)
+        metric = str(analysis.get("metric", "")).lower()
+        analysis_id = str(analysis.get("analysis_id", "")).lower()
+        title = str(analysis.get("title", "")).lower()
+        if metric == "profit" or "discount_effectiveness" in analysis_id or "discount effectiveness" in title:
+            findings = list(analysis.get("findings", []))
+            findings.append(
+                "Profitability is unreliable; do not treat this Profit-based comparison as validated or use it alone to change discount policy."
+            )
+            analysis["findings"] = findings
+        qualified.append(analysis)
+    return qualified
+
+
 def build_business_knowledge(profile, plan_name=None):
     from src.executive_action_planner import get_visible_executive_action_plan
     from src.product_plan import has_plan_feature
@@ -66,10 +87,13 @@ def build_business_knowledge(profile, plan_name=None):
         "summary": build_summary(profile),
         "health": profile.get("business_health", {}),
         "insights": profile.get("business_insights", []),
-        "advanced_retail_insights": (
-            profile.get("advanced_retail_insights", [])
-            if has_plan_feature("advanced_retail_intelligence_full", plan_name)
-            else []
+        "advanced_retail_insights": qualify_advanced_profitability(
+            (
+                profile.get("advanced_retail_insights", [])
+                if has_plan_feature("advanced_retail_intelligence_full", plan_name)
+                else []
+            ),
+            profile.get("business_health", {})
         ),
         "executive_action_plan": get_visible_executive_action_plan(
             profile.get("executive_action_plan", []),

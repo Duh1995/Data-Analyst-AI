@@ -85,6 +85,14 @@ def get_insight(insights, title_keywords):
     return None
 
 
+def get_insight_by_analysis_id(insights, analysis_id):
+    return next(
+        (insight for insight in insights
+         if insight.get("analysis_id") == analysis_id),
+        None
+    )
+
+
 def get_metric_value(metrics, key):
     value = metrics.get(key)
 
@@ -143,11 +151,17 @@ def rank_actions(actions):
 
 
 def build_discount_action(business_knowledge):
+    reliability = business_knowledge.get("health", {}).get("profitability", {}).get("reliability")
+    if reliability in {"unreliable", "insufficiently_validated"}:
+        return None
+
     advanced = business_knowledge.get("advanced_retail_insights", [])
     insights = business_knowledge.get("insights", [])
     priorities = business_knowledge.get("priorities", [])
     discount_analysis = get_advanced_analysis(advanced, "discount_effectiveness")
-    discount_insight = get_insight(insights, ["business", "risk"])
+    discount_insight = get_insight_by_analysis_id(
+        insights, "discount_vs_profitability"
+    )
 
     if not discount_analysis:
         return None
@@ -158,9 +172,9 @@ def build_discount_action(business_knowledge):
         return None
 
     return make_action(
-        "Reduce excessive discounting",
-        "High-discount records show weaker average profit than low-discount records.",
-        "Review discount policies and approval rules before expanding discount activity.",
+        "Review discount policy evidence",
+        "Records above the median discount had lower average profit in this dataset.",
+        "Compare product mix and order size before changing discount policy.",
         "High",
         "Medium",
         "Discount effectiveness is negative in Advanced Retail Intelligence.",
@@ -178,9 +192,15 @@ def build_discount_action(business_knowledge):
 
 
 def build_profitability_action(business_knowledge):
+    reliability = business_knowledge.get("health", {}).get("profitability", {}).get("reliability")
+    if reliability in {"unreliable", "insufficiently_validated"}:
+        return None
+
     insights = business_knowledge.get("insights", [])
     priorities = business_knowledge.get("priorities", [])
-    profitability_insight = get_insight(insights, ["profitability", "risk"])
+    profitability_insight = get_insight_by_analysis_id(
+        insights, "profitability_by_product_category"
+    )
 
     if not profitability_insight:
         return None
@@ -204,15 +224,17 @@ def build_profitability_action(business_knowledge):
 def build_customer_segment_action(business_knowledge):
     insights = business_knowledge.get("insights", [])
     priorities = business_knowledge.get("priorities", [])
-    customer_insight = get_insight(insights, ["customer", "opportunity"])
+    customer_insight = get_insight_by_analysis_id(
+        insights, "sales_by_customer_segment"
+    )
 
     if not customer_insight:
         return None
 
     return make_action(
-        "Review underperforming customer segments",
-        "Customer segments show materially different sales contribution.",
-        "Review the offer and acquisition strategy for weaker customer segments.",
+        "Review customer segment differences",
+        "Recorded sales differ between customer segments.",
+        "Compare recorded segment sales and customer counts before changing campaign plans.",
         "Medium",
         "Medium",
         "The action is supported by a Customer Opportunity business insight.",
@@ -271,9 +293,9 @@ def build_customer_dependency_action(business_knowledge):
     dependency_name = metrics.get("dependency_name", "one customer segment")
 
     return make_action(
-        "Diversify customer concentration",
-        f"{dependency_name} is the largest customer segment dependency.",
-        "Reduce reliance on the dominant customer segment by strengthening secondary segments.",
+        "Review customer segment concentration",
+        f"{dependency_name} is the largest customer segment by recorded revenue.",
+        "Compare recorded segment revenue trends and customer counts before changing commercial plans.",
         "Medium",
         "Hard",
         "Advanced Retail Intelligence identifies high customer dependency.",

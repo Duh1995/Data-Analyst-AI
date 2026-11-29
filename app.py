@@ -1,4 +1,5 @@
 import html
+import os
 
 import streamlit as st
 import pandas as pd
@@ -6,6 +7,8 @@ from src.analysis import (
     get_data_types,
     get_statistics
 )
+from src.business_catalog import is_monetary_profit_column
+from src.business_knowledge import qualify_advanced_profitability
 from src.charts import (
     aggregate_metric_by_category,
     aggregate_metric_by_date,
@@ -365,52 +368,173 @@ SALES_ANALYSIS_PRIORITY = [
 ]
 
 
+def get_first_column_metric(metric_group, value_key):
+    selected_column = metric_group.get("selected_column")
+    metrics_by_column = metric_group.get("metrics_by_column", {})
+    if "selected_column" in metric_group:
+        if selected_column not in metrics_by_column:
+            return selected_column, None
+        value = metrics_by_column[selected_column].get(value_key)
+        return selected_column, value if is_usable_metric_value(value) else None
+    for column, values in metric_group.get("metrics_by_column", {}).items():
+        if is_usable_metric_value(values.get(value_key)):
+            return column, values[value_key]
+    return None, None
+
+
+def is_usable_metric_value(value):
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return bool(pd.notna(value) and abs(float(value)) != float("inf"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def get_first_profit_metric(metric_group):
+    selected = metric_group.get("selected_column")
+    metrics = metric_group.get("metrics_by_column", {})
+    if "selected_column" in metric_group:
+        if selected not in metrics or not is_monetary_profit_column(selected):
+            return selected, None
+        value = metrics[selected].get("total")
+        return selected, value if is_usable_metric_value(value) else None
+    for column, values in metrics.items():
+        if is_usable_metric_value(values.get("total")) and is_monetary_profit_column(column):
+            return column, values["total"]
+    return None, None
+
+
+def is_profitability_unreliable(profile):
+    health = profile.get("business_health", {}).get("profitability", {})
+    return health.get("reliability") in {"unreliable", "insufficiently_validated"}
+
+
+def get_profitability_reliability_warning(profile):
+    health = profile.get("business_health", {}).get("profitability", {})
+    if not is_profitability_unreliable(profile):
+        return None
+    check = health.get("reliability_check", {})
+    if health.get("reliability") == "unreliable":
+        reason = (
+            f"{check.get('anomaly_row_count', 0):,} of "
+            f"{check.get('checked_row_count', 0):,} eligible rows have absolute Profit above Sales, "
+            "implying an absolute margin above 100%."
+        )
+    else:
+        reason = "There are not enough matched rows with positive Sales to validate Profit against Sales."
+    return (
+        "Profitability interpretation is unreliable. " + reason
+        + " Validate the data before interpreting profit-based results or rankings."
+    )
+
+
+def is_profitability_analysis(analysis):
+    analysis_id = str(analysis.get("id") or analysis.get("analysis_id") or "")
+    metrics = analysis.get("matched_concepts", {}).get("metrics", {})
+    return (
+        "profitability" in analysis_id
+        or "profitability" in metrics
+        or analysis_id == "discount_vs_profitability"
+        or "profit" in str(analysis.get("metric", "")).lower()
+        or "profit" in str(analysis.get("title", "")).lower()
+    )
+
+
+def mark_profitability_kpi_unreliable(profile, supporting_text):
+    if not is_profitability_unreliable(profile):
+        return supporting_text
+    return f"Unreliable calculation - {supporting_text}"
+
+
+def get_profitability_chart_warning(profile, analysis):
+    if is_profitability_unreliable(profile) and is_profitability_analysis(analysis):
+        return "This Profit-based result is unreliable; do not interpret its category or customer ranking as validated."
+    return None
+
+
+def get_metric_source_label(profile, concept, column):
+    if column is None:
+        return "Not available"
+    selection = (
+        profile.get("business_metrics", {})
+        .get("semantic_selection", {})
+        .get("metrics", {})
+        .get(concept, {})
+    )
+    if selection.get("column") == column and selection.get("status") == "provisional":
+        return f"{column} — confirm it represents {concept}"
+    if selection.get("column") == column and selection.get("status") == "ambiguous":
+        return f"{column} selected from multiple matching fields"
+    return str(column)
+
+
+def format_margin_percentage(value):
+    if value is None:
+        return "Not available"
+    return f"{value:.2f}%"
+
+
 def get_sales_kpis(profile):
     business_metrics = profile.get("business_metrics", {})
     kpis = []
+    sales_metrics = business_metrics.get("sales", {})
 
-    for area, label in (("sales", "Revenue"), ("profitability", "Profit")):
-        metric_group = business_metrics.get(area, {})
-        for column, values in metric_group.get("metrics_by_column", {}).items():
-            if values.get("total") is not None:
-                metric_label = (
-                    "Margin"
-                    if area == "profitability"
-                    and "margin" in str(column).lower()
-                    and "profit" not in str(column).lower()
-                    else label
-                )
-                kpis.append({
-                    "label": metric_label,
-                    "value": format_overview_value(values["total"]),
-                    "supporting_text": str(column)
-                })
-                break
+    revenue_column, revenue_total = get_first_column_metric(sales_metrics, "total")
+    _, sales_count = get_first_column_metric(sales_metrics, "count")
 
-    customer_metrics = business_metrics.get("customers", {})
-    for column, value in customer_metrics.get("unique_counts", {}).items():
+    if revenue_total is not None:
         kpis.append({
-            "label": "Customers",
-            "value": format_overview_value(value),
-            "supporting_text": str(column)
+            "label": "Revenue",
+            "value": format_overview_value(revenue_total, compact=True),
+            "supporting_text": get_metric_source_label(profile, "sales", revenue_column)
         })
-        break
 
-    if len(kpis) < 3:
-        sales_metrics = business_metrics.get("sales", {})
-        for column, values in sales_metrics.get("metrics_by_column", {}).items():
-            if values.get("count") is not None:
+    order_column = None
+    order_count = None
+    order_metrics = business_metrics.get("orders", {})
+    order_counts = order_metrics.get("distinct_counts", {})
+    selected_order = order_metrics.get("selected_column")
+    if "selected_column" in order_metrics:
+        if selected_order in order_counts:
+            order_column, order_count = selected_order, order_counts[selected_order]
+    elif order_counts:
+        order_column, order_count = next(iter(order_counts.items()))
+
+    if order_count is not None:
+        kpis.append({
+            "label": "Orders",
+            "value": format_overview_value(order_count),
+            "supporting_text": str(order_column)
+        })
+    elif sales_count is not None:
+        kpis.append({
+            "label": "Sales records",
+            "value": format_overview_value(sales_count),
+            "supporting_text": str(revenue_column or "Sales records")
+        })
+
+    if revenue_total is not None:
+        denominator = order_count if order_count is not None else sales_count
+        if denominator:
+            average_revenue = revenue_total / denominator
+            if order_count is not None:
                 kpis.append({
-                    "label": "Sales records",
-                    "value": format_overview_value(values["count"]),
-                    "supporting_text": str(column)
+                    "label": "Average Order Value",
+                    "value": format_overview_value(average_revenue, compact=True),
+                    "supporting_text": "Revenue / valid order count"
                 })
-                break
+            elif sales_count is not None:
+                kpis.append({
+                    "label": "Average Revenue per Record",
+                    "value": format_overview_value(average_revenue, compact=True),
+                    "supporting_text": "Revenue / sales records"
+                })
 
     if len(kpis) < 3:
         kpis.append({
             "label": "Records",
-            "value": format_overview_value(profile.get("rows", 0)),
+            "value": format_overview_value(profile.get("rows", 0), compact=True),
             "supporting_text": "Dataset"
         })
 
@@ -462,7 +586,7 @@ def render_sales_analysis_card(df, analysis):
         else:
             return False
 
-        st.plotly_chart(figure, use_container_width=True)
+        st.plotly_chart(figure, width="stretch")
 
     return True
 
@@ -520,17 +644,14 @@ def render_sales_custom_analysis(df, profile, key_prefix="sales", area_label="sa
         with st.container(border=True):
             st.markdown(f"**Custom {area_label} analysis**")
             st.caption(f"{metric} - {aggregation} - {chart_type}")
-            st.plotly_chart(figure, use_container_width=True)
+            if is_profitability_unreliable(profile) and is_monetary_profit_column(metric):
+                st.caption("This chart uses unreliable Profit values; treat the result as a calculation, not a validated business conclusion.")
+            st.plotly_chart(figure, width="stretch")
 
 
 def get_sales_insight(business_insights):
-    sales_terms = ("sales", "revenue", "commercial", "customer")
     for insight in business_insights:
-        text = " ".join(
-            str(insight.get(key, ""))
-            for key in ("title", "finding", "recommendation")
-        ).lower()
-        if any(term in text for term in sales_terms):
+        if insight.get("business_area") == "Sales" or insight.get("analysis_id") == "sales_by_geography":
             return insight
     return None
 
@@ -613,52 +734,50 @@ def get_profitability_kpis(profile):
     business_metrics = profile.get("business_metrics", {})
     kpis = []
     profitability_metrics = business_metrics.get("profitability", {})
-    metric_items = list(profitability_metrics.get("metrics_by_column", {}).items())
-    metric_items.sort(
-        key=lambda item: "profit" not in str(item[0]).lower()
-    )
 
-    for column, values in metric_items:
-        if values.get("total") is None:
-            continue
-        label = (
-            "Margin"
-            if "margin" in str(column).lower()
-            and "profit" not in str(column).lower()
-            else "Profit"
-        )
+    profit_column, profit_total = get_first_profit_metric(profitability_metrics)
+
+    if profit_total is not None:
         kpis.append({
-            "label": label,
-            "value": format_overview_value(values["total"]),
-            "supporting_text": str(column)
+            "label": "Profit",
+            "value": format_overview_value(profit_total, compact=True),
+            "supporting_text": mark_profitability_kpi_unreliable(
+                profile, get_metric_source_label(profile, "profitability", profit_column)
+            )
         })
-        if len(kpis) == 2:
-            break
 
     sales_metrics = business_metrics.get("sales", {})
-    for column, values in sales_metrics.get("metrics_by_column", {}).items():
-        if values.get("total") is not None:
-            kpis.append({
-                "label": "Revenue",
-                "value": format_overview_value(values["total"]),
-                "supporting_text": str(column)
-            })
-            break
+    revenue_column, revenue_total = get_first_column_metric(sales_metrics, "total")
+    _, sales_count = get_first_column_metric(sales_metrics, "count")
 
-    if len(kpis) < 3:
-        for column, values in sales_metrics.get("metrics_by_column", {}).items():
-            if values.get("count") is not None:
-                kpis.append({
-                    "label": "Sales records",
-                    "value": format_overview_value(values["count"]),
-                    "supporting_text": str(column)
-                })
-                break
+    if revenue_total is not None:
+        kpis.append({
+            "label": "Revenue",
+            "value": format_overview_value(revenue_total, compact=True),
+            "supporting_text": get_metric_source_label(profile, "sales", revenue_column)
+        })
+
+    margin = business_metrics.get("margin", {})
+    if margin.get("available") and margin.get("margin_percentage") is not None:
+        kpis.append({
+            "label": "Margin",
+            "value": format_margin_percentage(margin["margin_percentage"]),
+            "supporting_text": mark_profitability_kpi_unreliable(
+                profile, "Derived: Profit / Revenue"
+            )
+        })
+
+    if len(kpis) < 3 and sales_count is not None:
+        kpis.append({
+            "label": "Sales records",
+            "value": format_overview_value(sales_count),
+            "supporting_text": "Sales records"
+        })
 
     if len(kpis) < 3:
         kpis.append({
             "label": "Records",
-            "value": format_overview_value(profile.get("rows", 0)),
+            "value": format_overview_value(profile.get("rows", 0), compact=True),
             "supporting_text": "Dataset"
         })
 
@@ -672,7 +791,7 @@ def get_profitability_kpis(profile):
     return kpis[:3]
 
 
-def render_profitability_analysis_card(df, analysis):
+def render_profitability_analysis_card(df, analysis, profile=None):
     matched_concepts = analysis.get("matched_concepts", {})
     metrics = matched_concepts.get("metrics", {})
     dimensions = matched_concepts.get("dimensions", {})
@@ -685,6 +804,9 @@ def render_profitability_analysis_card(df, analysis):
     with st.container(border=True):
         st.markdown(f"**{html.escape(analysis.get('title', 'Profitability analysis'))}**")
         st.caption(analysis.get("business_question", "Deterministic profitability analysis."))
+        chart_warning = get_profitability_chart_warning(profile or {}, analysis)
+        if chart_warning:
+            st.caption(chart_warning)
 
         if analysis.get("preferred_chart") == "line" and dimension_column:
             chart_df = aggregate_metric_by_date(df, dimension_column, metric_column)
@@ -703,11 +825,16 @@ def render_profitability_analysis_card(df, analysis):
             profitability_column = metrics.get("profitability", [None])[0]
             if not discount_column or not profitability_column:
                 return False
+            paired = df[[discount_column, profitability_column]].dropna()
+            if len(paired) < 4 or paired[discount_column].nunique() < 2:
+                st.caption("There is not enough complete discount and profit data for a comparison.")
+                return False
             figure = create_scatter_chart(df, discount_column, profitability_column)
+            st.caption("This chart shows an observed relationship; it does not establish that discounts caused a profit change.")
         else:
             return False
 
-        st.plotly_chart(figure, use_container_width=True)
+        st.plotly_chart(figure, width="stretch")
 
     return True
 
@@ -777,23 +904,14 @@ def render_profitability_custom_analysis(df, profile):
         with st.container(border=True):
             st.markdown("**Custom profitability analysis**")
             st.caption(f"{metric} - {aggregation} - {chart_type}")
-            st.plotly_chart(figure, use_container_width=True)
+            if is_profitability_unreliable(profile) and is_monetary_profit_column(metric):
+                st.caption("This chart uses unreliable Profit values; treat the result as a calculation, not a validated business conclusion.")
+            st.plotly_chart(figure, width="stretch")
 
 
 def get_profitability_insight(business_insights):
-    profitability_terms = (
-        "profit",
-        "margin",
-        "discount",
-        "cost",
-        "efficiency"
-    )
     for insight in business_insights:
-        text = " ".join(
-            str(insight.get(key, ""))
-            for key in ("title", "finding", "recommendation")
-        ).lower()
-        if any(term in text for term in profitability_terms):
+        if insight.get("business_area") == "Profitability" or insight.get("analysis_id") == "discount_vs_profitability":
             return insight
     return None
 
@@ -838,6 +956,10 @@ def render_profitability_page(df, profile, dataset_name):
     st.header("Profitability")
     st.caption("Understand where your business is creating or losing margin.")
 
+    reliability_warning = get_profitability_reliability_warning(profile)
+    if reliability_warning:
+        st.warning(reliability_warning)
+
     kpis = get_profitability_kpis(profile)
     kpi_columns = st.columns(3)
     for column, kpi in zip(kpi_columns, kpis):
@@ -859,7 +981,7 @@ def render_profitability_page(df, profile, dataset_name):
         columns = st.columns(2)
         for column, analysis in zip(columns, analyses[index:index + 2]):
             with column:
-                if render_profitability_analysis_card(df, analysis):
+                if render_profitability_analysis_card(df, analysis, profile):
                     rendered_count += 1
 
     render_analysis_coverage("profitability", has_analysis=rendered_count == 4)
@@ -881,38 +1003,56 @@ def get_customer_kpis(profile):
     kpis = []
     customer_metrics = business_metrics.get("customers", {})
 
-    for column, value in customer_metrics.get("unique_counts", {}).items():
+    customer_column = None
+    customer_count = None
+    customer_counts = customer_metrics.get("unique_counts", {})
+    selected_customer = customer_metrics.get("selected_column")
+    if "selected_column" in customer_metrics:
+        if selected_customer in customer_counts:
+            customer_column, customer_count = selected_customer, customer_counts[selected_customer]
+    elif customer_counts:
+        customer_column, customer_count = next(iter(customer_counts.items()))
+
+    if customer_count is not None:
         kpis.append({
             "label": "Total Customers",
-            "value": format_overview_value(value),
-            "supporting_text": str(column)
+            "value": format_overview_value(customer_count),
+            "supporting_text": str(customer_column)
         })
-        break
 
     sales_metrics = business_metrics.get("sales", {})
-    for column, values in sales_metrics.get("metrics_by_column", {}).items():
-        if values.get("total") is not None:
-            kpis.append({
-                "label": "Revenue",
-                "value": format_overview_value(values["total"]),
-                "supporting_text": str(column)
-            })
-            break
+    revenue_column, revenue_total = get_first_column_metric(sales_metrics, "total")
+    _, sales_count = get_first_column_metric(sales_metrics, "count")
 
-    if len(kpis) < 3:
-        for column, values in sales_metrics.get("metrics_by_column", {}).items():
-            if values.get("count") is not None:
-                kpis.append({
-                    "label": "Sales records",
-                    "value": format_overview_value(values["count"]),
-                    "supporting_text": str(column)
-                })
-                break
+    if revenue_total is not None:
+        kpis.append({
+            "label": "Revenue",
+            "value": format_overview_value(revenue_total, compact=True),
+            "supporting_text": get_metric_source_label(profile, "sales", revenue_column)
+        })
+
+    if (
+        revenue_total is not None
+        and customer_count is not None
+        and customer_count > 0
+    ):
+        kpis.append({
+            "label": "Revenue per Customer",
+            "value": format_overview_value(revenue_total / customer_count, compact=True),
+            "supporting_text": "Revenue / valid unique customer count"
+        })
+
+    if len(kpis) < 3 and sales_count is not None:
+        kpis.append({
+            "label": "Sales records",
+            "value": format_overview_value(sales_count),
+            "supporting_text": "Sales records"
+        })
 
     if len(kpis) < 3:
         kpis.append({
             "label": "Records",
-            "value": format_overview_value(profile.get("rows", 0)),
+            "value": format_overview_value(profile.get("rows", 0), compact=True),
             "supporting_text": "Dataset"
         })
 
@@ -1009,13 +1149,8 @@ def render_customers_ai_entry(profile, dataset_name):
 
 
 def get_customers_insight(business_insights):
-    customer_terms = ("customer", "segment", "consumer", "client")
     for insight in business_insights:
-        text = " ".join(
-            str(insight.get(key, ""))
-            for key in ("title", "finding", "recommendation")
-        ).lower()
-        if any(term in text for term in customer_terms):
+        if insight.get("business_area") == "Customers" or insight.get("analysis_id") == "sales_by_customer_segment":
             return insight
     return None
 
@@ -1023,6 +1158,9 @@ def get_customers_insight(business_insights):
 def render_customers_page(df, profile, dataset_name):
     st.header("Customers")
     st.caption("Understand your customer base, value and concentration.")
+
+    if is_profitability_unreliable(profile):
+        st.warning(get_profitability_reliability_warning(profile))
 
     kpis = get_customer_kpis(profile)
     kpi_columns = st.columns(3)
@@ -1044,7 +1182,7 @@ def render_customers_page(df, profile, dataset_name):
         columns = st.columns(2)
         for column, analysis in zip(columns, analyses[index:index + 2]):
             with column:
-                if render_profitability_analysis_card(df, analysis):
+                if render_profitability_analysis_card(df, analysis, profile):
                     rendered_count += 1
 
     for analysis in get_customer_advanced_analyses(profile):
@@ -1189,42 +1327,32 @@ def get_product_kpis(profile):
             "supporting_text": str(product_column)
         })
 
-    for analysis in get_product_advanced_analyses(profile):
-        if analysis.get("title", "").startswith("Revenue Concentration"):
-            top_value = analysis.get("metrics", {}).get("top_value")
-            if top_value is not None:
-                kpis.append({
-                    "label": "Top category revenue",
-                    "value": str(top_value),
-                    "supporting_text": "Deterministic revenue concentration"
-                })
-                break
+    sales_metrics = business_metrics.get("sales", {})
+    revenue_column, revenue_total = get_first_column_metric(sales_metrics, "total")
+
+    if revenue_total is not None:
+        kpis.append({
+            "label": "Revenue",
+            "value": format_overview_value(revenue_total, compact=True),
+            "supporting_text": get_metric_source_label(profile, "sales", revenue_column)
+        })
 
     profitability_metrics = business_metrics.get("profitability", {})
-    for column, values in profitability_metrics.get("metrics_by_column", {}).items():
-        if values.get("total") is not None:
-            kpis.append({
-                "label": "Profit",
-                "value": format_overview_value(values["total"]),
-                "supporting_text": str(column)
-            })
-            break
+    profit_column, profit_total = get_first_profit_metric(profitability_metrics)
 
-    sales_metrics = business_metrics.get("sales", {})
-    if len(kpis) < 3:
-        for column, values in sales_metrics.get("metrics_by_column", {}).items():
-            if values.get("total") is not None:
-                kpis.append({
-                    "label": "Revenue",
-                    "value": format_overview_value(values["total"]),
-                    "supporting_text": str(column)
-                })
-                break
+    if profit_total is not None:
+        kpis.append({
+            "label": "Profit",
+            "value": format_overview_value(profit_total, compact=True),
+            "supporting_text": mark_profitability_kpi_unreliable(
+                profile, get_metric_source_label(profile, "profitability", profit_column)
+            )
+        })
 
     if len(kpis) < 3:
         kpis.append({
             "label": "Records",
-            "value": format_overview_value(profile.get("rows", 0)),
+            "value": format_overview_value(profile.get("rows", 0), compact=True),
             "supporting_text": "Dataset"
         })
 
@@ -1258,7 +1386,7 @@ def get_product_scope_message(profile):
     return None
 
 
-def render_product_analysis_card(df, analysis):
+def render_product_analysis_card(df, analysis, profile=None):
     matched_concepts = analysis.get("matched_concepts", {})
     metric_column = next(
         iter(matched_concepts.get("metrics", {}).values()),
@@ -1291,15 +1419,18 @@ def render_product_analysis_card(df, analysis):
     with st.container(border=True):
         st.markdown(f"**{html.escape(title)}**")
         st.caption(analysis.get("business_question", "Deterministic product analysis."))
+        chart_warning = get_profitability_chart_warning(profile or {}, analysis)
+        if chart_warning:
+            st.caption(chart_warning)
         st.plotly_chart(
             create_bar_chart(chart_df, dimension_column, metric_column),
-            use_container_width=True
+            width="stretch"
         )
 
     return True
 
 
-def render_product_advanced_card(analysis):
+def render_product_advanced_card(analysis, profile=None):
     findings = analysis.get("findings", [])
     if not findings:
         return False
@@ -1315,17 +1446,14 @@ def render_product_advanced_card(analysis):
         body,
         accent="#9b7cff"
     )
+    if profile and is_profitability_unreliable(profile) and is_profitability_analysis(analysis):
+        st.caption("This analysis uses unreliable Profit values; do not interpret its category ranking as validated.")
     return True
 
 
 def get_products_insight(business_insights):
-    product_terms = ("product", "category", "portfolio", "inventory")
     for insight in business_insights:
-        text = " ".join(
-            str(insight.get(key, ""))
-            for key in ("title", "finding", "recommendation")
-        ).lower()
-        if any(term in text for term in product_terms):
+        if insight.get("business_area") == "Products" or insight.get("analysis_id") in {"sales_by_product_category", "profitability_by_product_category"}:
             return insight
     return None
 
@@ -1374,6 +1502,9 @@ def render_products_page(df, profile, dataset_name):
     if scope_message:
         st.caption(scope_message)
 
+    if is_profitability_unreliable(profile):
+        st.warning(get_profitability_reliability_warning(profile))
+
     kpis = get_product_kpis(profile)
     kpi_columns = st.columns(3)
     for column, kpi in zip(kpi_columns, kpis):
@@ -1395,11 +1526,11 @@ def render_products_page(df, profile, dataset_name):
         columns = st.columns(2)
         for column, analysis in zip(columns, product_analyses[index:index + 2]):
             with column:
-                if render_product_analysis_card(df, analysis):
+                if render_product_analysis_card(df, analysis, profile):
                     rendered_count += 1
 
     for analysis in selected_advanced:
-        if render_product_advanced_card(analysis):
+        if render_product_advanced_card(analysis, profile):
             rendered_count += 1
 
     render_analysis_coverage("products", has_analysis=rendered_count == 4)
@@ -1552,6 +1683,96 @@ def summarize_one_line(text):
     return str(text).split(". ")[0].strip().rstrip(".") + "."
 
 
+def build_executive_brief_metric_lines(business_metrics, business_health=None):
+    lines = []
+    profitability_unreliable = (
+        (business_health or {}).get("profitability", {}).get("reliability")
+        in {"unreliable", "insufficiently_validated"}
+    )
+    selections = business_metrics.get("semantic_selection", {}).get("metrics", {})
+    for group_name, concept, label in (
+        ("sales", "sales", "Revenue"),
+        ("profitability", "profitability", "Profit"),
+    ):
+        group = business_metrics.get(group_name, {})
+        selected = group.get("selected_column")
+        by_column = group.get("metrics_by_column", {})
+        selection = selections.get(concept, {})
+        if "selected_column" in group:
+            if selected not in by_column or not is_usable_metric_value(by_column[selected].get("total")):
+                detail = f"selected source {selected}" if selected else "no canonical source"
+                lines.append(f"- {label}: unavailable ({detail} has no usable total).")
+                continue
+            metric = by_column[selected]
+            metric_label = (
+                f"{label} (unreliable)"
+                if label == "Profit" and profitability_unreliable
+                else label
+            )
+            lines.append(
+                f"- {metric_label} ({selected}): total {metric['total']}, "
+                f"average {metric.get('average')}, count {metric.get('count')}"
+            )
+            if selection.get("status") == "ambiguous":
+                lines.append(
+                    f"  Selection note: {selected} was selected from multiple "
+                    "matching fields; other candidates are not included."
+                )
+            elif selection.get("status") == "provisional":
+                lines.append(
+                    f"  Selection note: confirm that {selected} represents {label.lower()}."
+                )
+        elif group.get("metrics_by_column"):
+            # Compatibility for older profile objects that predate canonical selection.
+            column, metric = next(iter(group["metrics_by_column"].items()))
+            if is_usable_metric_value(metric.get("total")):
+                metric_label = (
+                    f"{label} (unreliable)"
+                    if label == "Profit" and profitability_unreliable
+                    else label
+                )
+                lines.append(
+                    f"- {metric_label} ({column}): total {metric['total']}, "
+                    f"average {metric.get('average')}, count {metric.get('count')}"
+                )
+        elif selection.get("status") == "unavailable":
+            lines.append(f"- {label}: unavailable.")
+
+    for group_name, label, key_name in (
+        ("orders", "Orders", "distinct_counts"),
+        ("customers", "Customers", "unique_counts"),
+    ):
+        group = business_metrics.get(group_name, {})
+        counts = group.get(key_name, {})
+        selected = group.get("selected_column")
+        if "selected_column" in group:
+            if selected in counts:
+                lines.append(f"- {label} ({selected}): {counts[selected]}")
+            elif group.get("available"):
+                lines.append(f"- {label}: unavailable (selected identifier has no usable count).")
+        else:
+            for column, value in counts.items():
+                lines.append(f"- {label} ({column}): {value}")
+                break
+
+    margin = business_metrics.get("margin", {})
+    if margin.get("available") and is_usable_metric_value(margin.get("margin_percentage")):
+        qualifier = "; unreliable" if profitability_unreliable else ""
+        lines.append(f"- Margin (derived{qualifier}): {margin['margin_percentage']}%")
+    elif margin:
+        lines.append("- Margin: unavailable from the selected Profit and Revenue sources.")
+
+    quality = business_metrics.get("data_quality", {})
+    if quality:
+        lines.append(
+            "- Data quality: "
+            f"null count {quality.get('null_count', 0)}, "
+            f"null percentage {quality.get('null_percentage', 0)}, "
+            f"duplicate count {quality.get('duplicate_count', 0)}"
+        )
+    return lines
+
+
 def build_executive_brief(profile, plan_name=None):
     diagnosis = profile.get("business_diagnosis", {})
     business_health = profile.get("business_health", {})
@@ -1559,6 +1780,10 @@ def build_executive_brief(profile, plan_name=None):
     advanced_retail_insights = get_visible_advanced_retail_insights(
         profile,
         plan_name
+    )
+    advanced_retail_insights = qualify_advanced_profitability(
+        advanced_retail_insights,
+        business_health
     )
     business_metrics = profile.get("business_metrics", {})
     priorities = profile.get("executive_priorities", [])
@@ -1637,29 +1862,10 @@ def build_executive_brief(profile, plan_name=None):
     lines.append("")
     lines.append("## Key Metrics")
 
-    metric_lines = []
-
-    for area, metrics in business_metrics.items():
-        for column, values in metrics.get("metrics_by_column", {}).items():
-            metric_lines.append(
-                f"- {area} - {column}: total {values.get('total')}, "
-                f"average {values.get('average')}, count {values.get('count')}"
-            )
-
-        for column, unique_count in metrics.get("unique_counts", {}).items():
-            metric_lines.append(
-                f"- {area} - {column}: unique count {unique_count}"
-            )
-
-        if area == "data_quality" and not metrics.get("metrics_by_column"):
-            metric_lines.append(
-                "- data_quality: "
-                f"null count {metrics.get('null_count', 0)}, "
-                f"null percentage {metrics.get('null_percentage', 0)}, "
-                f"duplicate count {metrics.get('duplicate_count', 0)}"
-            )
-
-    lines.extend(metric_lines or ["- No key metrics are available."])
+    lines.extend(
+        build_executive_brief_metric_lines(business_metrics, business_health)
+        or ["- No key metrics are available."]
+    )
 
     lines.append("")
     lines.append("## Executive Priorities")
@@ -1786,7 +1992,7 @@ def get_overview_metric_label(area, column, default_label):
         if "profit" in normalized_column:
             return "Profit"
 
-    if area == "sales" and "revenue" in normalized_column:
+    if area == "sales" and any(term in normalized_column for term in ("revenue", "sales", "sale", "amount")):
         return "Revenue"
 
     return default_label or str(column)
@@ -1805,18 +2011,35 @@ def get_overview_kpis(profile):
         metric_group = business_metrics.get(area, {})
         metrics_by_column = metric_group.get("metrics_by_column", {})
 
-        for column, values in metrics_by_column.items():
+        selected_column = metric_group.get("selected_column")
+        if "selected_column" in metric_group:
+            metric_items = (
+                [(selected_column, metrics_by_column[selected_column])]
+                if selected_column in metrics_by_column else []
+            )
+        else:
+            metric_items = metrics_by_column.items()
+        for column, values in metric_items:
             value = values.get(value_key)
-            if value is not None:
+            if is_usable_metric_value(value):
                 kpis.append({
                     "label": get_overview_metric_label(area, column, label),
                     "value": format_overview_value(value, compact=True),
-                    "context": str(column)
+                    "context": get_metric_source_label(profile, area, column)
                 })
                 break
 
     customer_metrics = business_metrics.get("customers", {})
-    for column, value in customer_metrics.get("unique_counts", {}).items():
+    selected_customer = customer_metrics.get("selected_column")
+    customer_counts = customer_metrics.get("unique_counts", {})
+    if "selected_column" in customer_metrics:
+        customer_items = (
+            [(selected_customer, customer_counts[selected_customer])]
+            if selected_customer in customer_counts else []
+        )
+    else:
+        customer_items = customer_counts.items()
+    for column, value in customer_items:
         kpis.append({
             "label": "Customers",
             "value": format_overview_value(value, compact=True),
@@ -1855,7 +2078,7 @@ def render_explore_business_navigation():
                 key=f"overview_navigate_{area}",
                 on_click=select_business_area,
                 args=(area,),
-                use_container_width=True
+                width="stretch"
             )
 
 
@@ -1909,7 +2132,7 @@ def render_overview(
             file_name=f"{brief_name}_executive_brief.md",
             mime="text/markdown",
             key="executive_brief_download",
-            use_container_width=True
+            width="stretch"
         )
     render_executive_action_plan_cards(
         get_visible_executive_action_plan(executive_action_plan)
@@ -2121,7 +2344,7 @@ def render_business_metrics_summary(business_metrics):
 
     st.dataframe(
         pd.DataFrame(summary_rows),
-        use_container_width=True,
+        width="stretch",
         hide_index=True
     )
 
@@ -2142,7 +2365,7 @@ def render_business_health_summary(business_health):
 
     st.dataframe(
         pd.DataFrame(health_rows),
-        use_container_width=True,
+        width="stretch",
         hide_index=True
     )
 
@@ -2154,7 +2377,7 @@ def render_executive_priorities(executive_priorities):
 
     st.dataframe(
         pd.DataFrame(executive_priorities),
-        use_container_width=True,
+        width="stretch",
         hide_index=True
     )
 
@@ -2170,13 +2393,13 @@ def render_developer_debug(
 ):
     with st.expander("Developer Debug"):
         st.write("Raw Data Preview")
-        st.dataframe(df.head(), use_container_width=True)
+        st.dataframe(df.head(), width="stretch")
 
         st.write("Data Types")
-        st.dataframe(data_types, use_container_width=True)
+        st.dataframe(data_types, width="stretch")
 
         st.write("Descriptive Statistics")
-        st.dataframe(statistics, use_container_width=True)
+        st.dataframe(statistics, width="stretch")
 
         st.write("Business Metrics Detail")
         render_business_metrics_summary(business_metrics)
@@ -2202,7 +2425,7 @@ def render_developer_debug(
                 profile["cardinality"].items(),
                 columns=["Column", "Unique Values"]
             ),
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -2214,7 +2437,7 @@ def render_developer_debug(
                     categories.items(),
                     columns=["Category", "Percentage"]
                 ),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True
             )
 
@@ -2407,7 +2630,7 @@ if uploaded_file is not None:
                 if st.button(
                     suggestion,
                     key=f"ai_suggestion_{index}",
-                    use_container_width=True
+                    width="stretch"
                 ):
                     st.session_state.ai_question = suggestion
                     st.rerun()
@@ -2455,12 +2678,13 @@ if uploaded_file is not None:
             "Pro will extend the explanation layer around your business knowledge."
         )
 
-    render_developer_debug(
-        df,
-        profile,
-        meaningful_numeric,
-        meaningful_categorical,
-        business_metrics,
-        data_types,
-        statistics
-    )
+    if os.getenv("INSIGHTFLOW_DEVELOPER_MODE", "").strip().lower() in {"1", "true", "yes"}:
+        render_developer_debug(
+            df,
+            profile,
+            meaningful_numeric,
+            meaningful_categorical,
+            business_metrics,
+            data_types,
+            statistics
+        )

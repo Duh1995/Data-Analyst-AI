@@ -160,7 +160,7 @@ class OverviewKpiTests(unittest.TestCase):
             [
                 {"label": "Revenue", "value": "1,000", "supporting_text": "Revenue"},
                 {"label": "Sales records", "value": "10", "supporting_text": "Revenue"},
-                {"label": "Records", "value": "10", "supporting_text": "Dataset"}
+                {"label": "Average Revenue per Record", "value": "100.00", "supporting_text": "Revenue / sales records"}
             ]
         )
 
@@ -211,7 +211,10 @@ class OverviewKpiTests(unittest.TestCase):
             }
         }
 
-        self.assertEqual(get_profitability_kpis(profile)[0]["label"], "Margin")
+        kpis = get_profitability_kpis(profile)
+        labels = [kpi["label"] for kpi in kpis]
+        self.assertNotIn("Profit", labels)
+        self.assertNotIn("Margin", labels)
 
     def test_profitability_analysis_selection_is_limited_to_four_available_items(self):
         available = [

@@ -1,4 +1,6 @@
+import math
 import pandas as pd
+from src.finite_values import finite_numeric_rows
 
 
 RETAIL_DATASET_TYPES = {
@@ -75,7 +77,7 @@ def clean_grouped_data(df, dimension_column, metric_column):
     ):
         return pd.Series(dtype="float64")
 
-    clean_df = df[[dimension_column, metric_column]].dropna()
+    clean_df = finite_numeric_rows(df, [dimension_column], [metric_column])
 
     if clean_df.empty:
         return pd.Series(dtype="float64")
@@ -86,6 +88,8 @@ def clean_grouped_data(df, dimension_column, metric_column):
         .sum()
         .sort_values(ascending=False)
     )
+    if not all(math.isfinite(float(value)) for value in grouped):
+        return pd.Series(dtype="float64")
 
     return grouped[grouped != 0]
 
@@ -94,9 +98,12 @@ def calculate_concentration(grouped):
     if grouped.empty:
         return None
 
+    if (grouped < 0).any():
+        return None
+
     total = float(grouped.sum())
 
-    if total == 0:
+    if total == 0 or not math.isfinite(total):
         return None
 
     top_name = grouped.index[0]
@@ -160,9 +167,11 @@ def build_pareto_analysis(grouped, grain, metric_label):
     if len(grouped) < 2:
         return None
 
+    if (grouped < 0).any():
+        return None
     total = float(grouped.sum())
 
-    if total == 0:
+    if total == 0 or not math.isfinite(total):
         return None
 
     cumulative_share = (grouped.cumsum() / total) * 100
@@ -211,9 +220,11 @@ def build_abc_classification(grouped, grain, metric_label):
     if len(grouped) < 2:
         return None
 
+    if (grouped < 0).any():
+        return None
     total = float(grouped.sum())
 
-    if total == 0:
+    if total == 0 or not math.isfinite(total):
         return None
 
     cumulative_share = (grouped.cumsum() / total) * 100
@@ -305,7 +316,7 @@ def build_discount_effectiveness(df, discount_column, profit_column):
     ):
         return None
 
-    clean_df = df[[discount_column, profit_column]].dropna()
+    clean_df = finite_numeric_rows(df, [], [discount_column, profit_column])
 
     if len(clean_df) < 4 or clean_df[discount_column].nunique() < 2:
         return None
@@ -318,10 +329,16 @@ def build_discount_effectiveness(df, discount_column, profit_column):
         clean_df[discount_column] > median_discount
     ][profit_column].mean()
 
-    if pd.isna(low_discount_profit) or pd.isna(high_discount_profit):
+    if (
+        pd.isna(low_discount_profit) or pd.isna(high_discount_profit)
+        or not math.isfinite(float(low_discount_profit))
+        or not math.isfinite(float(high_discount_profit))
+    ):
         return None
 
     difference = float(high_discount_profit - low_discount_profit)
+    if not math.isfinite(difference):
+        return None
     effectiveness = (
         "positive"
         if difference > 0
@@ -331,14 +348,14 @@ def build_discount_effectiveness(df, discount_column, profit_column):
     )
     findings = [
         (
-            "High-discount records have "
+            "Records above the median discount have "
             f"{format_number(float(high_discount_profit))} average profit."
         ),
         (
-            "Low-discount records have "
+            "Records at or below the median discount have "
             f"{format_number(float(low_discount_profit))} average profit."
         ),
-        f"Discount effectiveness is {effectiveness} based on average profit."
+        f"The observed association with average profit is {effectiveness}; this comparison does not establish causation."
     ]
 
     return build_analysis_result(
@@ -442,7 +459,6 @@ def build_advanced_retail_insights(profile, df):
         profit_product_column,
         profit_column
     )
-    positive_product_profit = product_profit[product_profit > 0]
     append_if_present(
         results,
         build_concentration_analysis(
@@ -450,7 +466,7 @@ def build_advanced_retail_insights(profile, df):
             "Profit Concentration",
             "product category",
             "profit",
-            positive_product_profit
+            product_profit
         )
     )
 
@@ -477,7 +493,7 @@ def build_advanced_retail_insights(profile, df):
         results,
         build_concentration_analysis(
             "customer_concentration",
-            "Customer Concentration",
+            "Customer Segment Concentration",
             "customer segment",
             "revenue",
             customer_sales
@@ -487,7 +503,7 @@ def build_advanced_retail_insights(profile, df):
         results,
         build_dependency_analysis(
             "customer_dependency",
-            "Customer Dependency",
+            "Customer Segment Dependency",
             "customer segment",
             "revenue",
             customer_sales

@@ -1,5 +1,21 @@
-from src.business_catalog import BUSINESS_CONCEPT_KEYWORDS
+from src.business_catalog import (
+    BUSINESS_CONCEPT_KEYWORDS,
+    is_monetary_profit_column,
+    is_rate_like_column,
+)
 from src.domain_registry import get_supported_analysis_ids, is_supported_domain
+
+
+# Concept resolution order for metric columns. More specific monetary concepts
+# are resolved first so that a single physical column is never classified as
+# multiple unrelated business metrics (for example a "Profit Amount" column
+# matched by both the "profitability" keyword and the generic "amount" alias).
+METRIC_CONCEPT_PRIORITY = [
+    "profitability",
+    "discount",
+    "quantity",
+    "sales"
+]
 
 
 def normalize_column_name(column_name):
@@ -55,16 +71,72 @@ def build_available_concepts(profile):
         "metrics": {},
         "dimensions": {}
     }
+    claimed_metric_columns = set()
+    processed_metric_concepts = set()
+    metric_keywords = (
+        BUSINESS_CONCEPT_KEYWORDS
+        .get("metrics", {})
+    )
+    semantic_selection = profile.get("semantic_selection", {})
+    selected_metrics = semantic_selection.get("metrics", {})
 
-    for concept in BUSINESS_CONCEPT_KEYWORDS.get("metrics", {}):
-        matches = find_matching_columns(
-            metric_columns,
-            "metrics",
-            concept
-        )
+    for concept in METRIC_CONCEPT_PRIORITY:
+        if concept not in metric_keywords:
+            continue
+
+        processed_metric_concepts.add(concept)
+
+        if concept == "profitability":
+            matches = [
+                column
+                for column in metric_columns
+                if is_monetary_profit_column(column)
+            ]
+        else:
+            matches = find_matching_columns(
+                metric_columns,
+                "metrics",
+                concept
+            )
+
+        if concept == "sales":
+            matches = [
+                column
+                for column in matches
+                if not is_rate_like_column(column)
+            ]
+
+        if concept in selected_metrics:
+            selected_column = selected_metrics.get(concept, {}).get("column")
+            matches = [column for column in matches if column == selected_column] if selected_column else []
+
+        matches = [
+            column
+            for column in matches
+            if column not in claimed_metric_columns
+        ]
 
         if matches:
             available_concepts["metrics"][concept] = matches
+            claimed_metric_columns.update(matches)
+
+    for concept in metric_keywords:
+        if concept in processed_metric_concepts:
+            continue
+
+        matches = [
+            column
+            for column in find_matching_columns(
+                metric_columns,
+                "metrics",
+                concept
+            )
+            if column not in claimed_metric_columns
+        ]
+
+        if matches:
+            available_concepts["metrics"][concept] = matches
+            claimed_metric_columns.update(matches)
 
     for concept in BUSINESS_CONCEPT_KEYWORDS.get("dimensions", {}):
         matches = find_matching_columns(
@@ -72,6 +144,10 @@ def build_available_concepts(profile):
             "dimensions",
             concept
         )
+
+        selected_column = semantic_selection.get("dimensions", {}).get(concept)
+        if selected_column:
+            matches = [column for column in matches if column == selected_column]
 
         if matches:
             available_concepts["dimensions"][concept] = matches

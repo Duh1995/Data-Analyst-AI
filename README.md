@@ -1,267 +1,141 @@
 # InsightFlow
 
-InsightFlow is a Business Intelligence application for business owners and managers. It transforms CSV and Excel data into deterministic business metrics, retail insights, executive priorities and practical actions, with an AI assistant that explains the available Business Knowledge.
+**From Data to Decisions.**
 
-Built with:
+InsightFlow is a Streamlit business intelligence demo for owners and managers. It profiles CSV and Excel data, reports deterministic business metrics, and presents supported Retail/Sales analyses in business language. Deterministic calculations remain the source of numeric truth; the AI Assistant explains the available Business Knowledge.
 
-* Python
-* Streamlit
-* Pandas
-* Plotly
-* OpenPyXL
+## Current scope
 
----
+The main areas are Overview, Sales, Profitability, Customers, and Products. Retail/Sales transactions are the primary supported use case. Dataset profiling and custom charts can help explore other files, but domain recommendations and the conversational business assistant are limited to registered business domains. Unsupported domains receive no fabricated domain-specific recommendations.
 
-# Project Overview
+Free mode includes uploads, data quality, deterministic metrics, Business Health, supported insights, priorities, charts, the basic action plan, Executive Brief, and Mock AI. Pro mode is a demo configuration that enables configured real AI providers and Advanced Retail Intelligence. This repository does not implement authentication, billing, or account-level entitlements. Do not set the public deployment to Pro.
 
-The objective is to turn uploaded business data into a reliable decision flow:
-deterministic BI first, Business Knowledge second, and AI explanations last.
+## Requirements and supported files
 
-Users can upload CSV or Excel files and instantly receive:
+- Python 3.12 is the deployment target.
+- Install the exact direct dependency versions listed in `requirements.txt`.
+- Upload CSV or `.xlsx` files. Legacy `.xls` files are not supported.
 
-* Dataset profiling and data quality analysis
-* Business Health and deterministic metrics
-* Retail/Sales insights and Advanced Retail Intelligence
-* Executive priorities and action plans
-* Visualization recommendations
-* A provider-independent AI Assistant using the available Business Knowledge
+CSV loading tries UTF-8, UTF-8 with BOM, Windows-1252, and Latin-1 encodings, and detects common delimiters. Excel workbooks are read with OpenPyXL. Empty files, unsupported file types, and duplicate headers are rejected with an actionable message.
 
----
+## Local installation and launch
 
-# Application Preview
+### Windows PowerShell
 
-## Dataset Upload & Profiling
+Install Python 3.12 first, then run from the repository root:
 
-![Application Overview](Images/Imagem1.png)
-
-The application loads CSV and Excel files and automatically generates a complete dataset profile.
-
----
-
-## Dataset Structure Analysis
-
-![Cardinality Analysis](Images/Imagem2.png)
-
-The profiler identifies:
-
-* Missing values
-* Duplicate records
-* Cardinality
-* Numerical variables
-* Categorical variables
-* Potential unique identifiers
-
-## Business Decision Flow
-
-For supported Retail/Sales datasets, InsightFlow builds the decision layer in a
-fixed order:
-
-1. Business diagnosis and data quality
-2. Business Health and deterministic metrics
-3. Business Insights and Advanced Retail Intelligence
-4. Executive Priorities and Action Plan
-5. AI explanations grounded in the generated Business Knowledge
-
----
-
-## Category Analysis
-
-![Top Categories](Images/Imagem3.png)
-
-Automatic category distribution analysis helps users quickly understand the composition of the dataset.
-
----
-
-## Data Preview
-
-![Dataset Preview](Images/Imagem4.png)
-
-The application displays the dataset structure and provides an initial overview of the data.
-
----
-
-## Data Types & Statistics
-
-![Statistics](Images/Imagem5.png)
-
-Automatic generation of:
-
-* Data types
-* Descriptive statistics
-* Numerical summaries
-
----
-
-## Intelligent Visualization
-
-![Visualization](Images/Imagem6.png)
-
-The application recommends visualizations based on the dataset structure and allows dynamic selection of categories and metrics.
-
----
-
-# Features
-
-## Data Upload
-
-* CSV support
-* Excel (.xlsx) support
-
-## Dataset Profiling
-
-* Row count
-* Column count
-* Missing values
-* Missing value percentage
-* Duplicate detection
-* Memory usage
-* Cardinality analysis
-* Top categories
-* Potential primary keys
-
-## Automatic Insights
-
-The application automatically generates insights about:
-
-* Dataset size
-* Data quality
-* Variable distribution
-* Potential unique identifiers
-
-## Intelligent Visualization
-
-Supported charts:
-
-* Line Charts
-* Bar Charts
-* Histograms
-
-Chart recommendations are generated automatically according to the uploaded dataset.
-
-## AI Assistant
-
-InsightFlow currently represents the product plan through the
-`INSIGHTFLOW_PLAN` environment variable. It defaults safely to `free`.
-
-The Free experience keeps deterministic BI, Business Knowledge and the
-MockProvider available without an API key. The Free flow is therefore
-functional offline and does not depend on a real AI provider.
-
-For Pro usage, set `INSIGHTFLOW_PLAN=pro`, choose a provider with
-`INSIGHTFLOW_AI_PROVIDER` and configure the matching API key. The current
-provider adapters are `openai`, `anthropic` and `gemini`; `mock` remains
-available for deterministic testing. Real providers are only selected by the
-application in Pro mode.
-
-Available provider adapters are `mock`, `openai`, `anthropic` and `gemini`.
-Anthropic uses `ANTHROPIC_API_KEY` and Gemini uses `GEMINI_API_KEY`. Optional
-model overrides are available through `OPENAI_MODEL`, `ANTHROPIC_MODEL` and
-`GEMINI_MODEL`. API keys are read only from environment variables.
-
-Free usage limits are optional and disabled by default. They can be enabled
-per session with `INSIGHTFLOW_FREE_DATASET_LIMIT` and
-`INSIGHTFLOW_FREE_AI_QUESTION_LIMIT`. When a limit is reached, the existing
-deterministic analysis remains intact and the interface presents a Pro
-discovery point. Authentication, billing and payments are intentionally out of
-scope for this stage.
-
-Run the provider tests without making real API calls:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-
----
-
-# Technologies
-
-* Python
-* Streamlit
-* Pandas
-* Plotly
-* OpenPyXL
-
----
-
-# Project Structure
-
-```text
-insightflow/
-
-|-- app.py
-|-- requirements.txt
-|-- README.md
-|-- .gitignore
-
-|-- Images/
-
-`-- src/
-    |-- profiler.py
-    |-- business_metrics.py
-    |-- business_insights.py
-    |-- decision_engine.py
-    |-- executive_action_planner.py
-    |-- charts.py
-    `-- ai/
-        |-- context_builder.py
-        |-- conversation_manager.py
-        `-- providers/
-```
-
----
-
-# Installation
-
-```bash
-git clone https://github.com/Duh1995/Data-Analyst-AI.git
-```
-
-```bash
-pip install -r requirements.txt
-```
-
-```bash
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
----
+If PowerShell blocks virtual-environment activation, use the interpreter directly:
 
-# Roadmap
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
 
-## Current Baseline
+### Linux and macOS
 
-Completed:
+Install Python 3.12, then run from the repository root:
 
-* Deterministic profiling, metrics and data quality
-* Retail/Sales Business Knowledge
-* Business Health, insights, priorities and action plans
-* Advanced Retail Intelligence
-* MockProvider-based AI Assistant
-* Provider-independent AI interfaces
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+streamlit run app.py
+```
 
-## Next Priorities
+Open the local URL printed by Streamlit. The root entrypoint is `app.py`.
 
-Planned improvements should strengthen the existing Retail/Sales workflow:
+## Configuration
 
-* More robust business explanations and evidence presentation
-* Additional validation around uploaded business datasets
-* Controlled integration of real AI providers for Pro usage
+The application defaults to the Free plan, Mock AI, and developer mode off. These are application defaults; no API key or extra configuration is needed for the initial Free deployment.
 
----
+| Variable | Purpose |
+| --- | --- |
+| `INSIGHTFLOW_PLAN` | `free` by default or `pro` for a controlled local/demo configuration |
+| `INSIGHTFLOW_AI_PROVIDER` | `mock` by default; real provider choices are `openai`, `anthropic`, and `gemini` |
+| `INSIGHTFLOW_DEVELOPER_MODE` | Enables the Developer Debug panel only when set to `true`, `yes`, or `1` |
+| `INSIGHTFLOW_FREE_DATASET_LIMIT` | Optional per-session Free upload limit; unset means unlimited |
+| `INSIGHTFLOW_FREE_AI_QUESTION_LIMIT` | Optional per-session Free question limit; unset means unlimited |
+| `OPENAI_API_KEY` | OpenAI credential for Pro provider use |
+| `OPENAI_MODEL` | Optional OpenAI model override; default is `gpt-4o-mini` |
+| `ANTHROPIC_API_KEY` | Anthropic credential for Pro provider use |
+| `ANTHROPIC_MODEL` | Optional Anthropic model override; default is `claude-opus-5` |
+| `GEMINI_API_KEY` | Gemini credential for Pro provider use |
+| `GEMINI_MODEL` | Optional Gemini model override; current code default is `gemini-3.7-flash` |
 
-# Learning Objectives
+To use a real AI provider locally, set `INSIGHTFLOW_PLAN=pro`, set `INSIGHTFLOW_AI_PROVIDER` to one provider, and provide that provider's API key through the shell environment or an untracked local secrets file. Do not put credentials in source code or commit them. Check that the configured provider model ID is currently available before enabling Pro; in particular, the Gemini default may need an override. Provider SDKs are installed by `requirements.txt`, but this project setup has not verified live calls to OpenAI, Anthropic, or Gemini.
 
-This project was created to improve practical skills in:
+Free mode forces Mock AI through the application flow even if a real provider environment variable is present. Free usage limits, when configured, are per-session demo limits, not durable user quotas.
 
-* Data Analytics
-* Python Development
-* Data Visualization
-* Software Architecture
-* AI Applications for Analytics
+## Streamlit Community Cloud deployment
 
----
+1. Push the intended application files to the GitHub repository and branch to deploy. Cloud deploys the GitHub branch, not uncommitted files from a local working tree.
+2. In Streamlit Community Cloud, create an app and select the repository and branch.
+3. Set the entrypoint to the root `app.py`.
+4. In Advanced settings, choose **Python 3.12**.
+5. Cloud installs dependencies from the root `requirements.txt`.
+6. Leave Secrets empty for the initial Free/Mock deployment. If setting explicit defaults, use:
 
-# Author
+   ```toml
+   INSIGHTFLOW_PLAN = "free"
+   INSIGHTFLOW_AI_PROVIDER = "mock"
+   INSIGHTFLOW_DEVELOPER_MODE = "false"
+   ```
 
-Duarte Silva
+7. Deploy and verify the app starts, accepts representative CSV and `.xlsx` uploads, and renders the Free experience.
+
+Do not enable Pro on a public app: this repository has no authentication, billing, or account-level provider quotas. A globally configured Pro provider would allow visitors to make requests using the deployment's shared API credential. Store any eventual credentials in Cloud's Secrets settings, never in Git. Real provider behavior must be tested separately with valid credentials; it is not verified by a successful Free deployment.
+
+## Data handling and privacy
+
+- `Local/` contains local/private data and is ignored by Git. `Local/sales.xlsx` is not bundled into the deployed app; users must upload the file they want analyzed.
+- Uploads are read into application memory. The app does not write uploads to its own persistent database or storage. Treat uploads and conversations as session data; users may need to upload again after a new session or app restart.
+- The Free/Mock configuration does not call an external AI provider. With a real provider configured, derived Business Knowledge and the user's question are sent to that provider; do not upload sensitive data unless its use is approved for that provider.
+- The uploader currently uses Streamlit's default 200 MB per-file limit. Large files can consume significant memory and processing time.
+- Do not commit `.env` files, `.streamlit/secrets.toml`, credentials, or private datasets.
+
+## Analytics and interpretation
+
+Metric selection is deterministic and shared by KPIs and supported analyses. Explicit Revenue/Sales and monetary Profit fields are preferred over generic fields. A lone generic `Amount` field is provisional and requires confirmation. If several fields match, InsightFlow selects one according to its documented priority and records alternatives rather than adding them together.
+
+Margin is derived from Profit divided by Revenue over rows containing both values. It is unavailable when the matching Revenue total is zero or negative. Currency units are not inferred from values; confirm that uploaded monetary fields use compatible units. Distinct Orders and Customers exclude missing and blank identifiers. Duplicate rows are reported in data quality and are not silently removed from totals.
+
+Category charts show up to eleven leading values and combine the remainder as “Other categories”. Date charts use monthly aggregation when the date span exceeds 90 days. Dense discount charts summarize average profit by discount level; the comparison is observational and does not establish causation.
+
+## Tests and checks
+
+Run from the repository root:
+
+```bash
+python -m unittest discover -s tests -v
+python -m compileall -q app.py src tests
+python -m pip check
+```
+
+On Windows PowerShell, use the same commands after activating `.venv`, or prefix each with `.\.venv\Scripts\python.exe`. Tests use synthetic data; they do not verify historical workbook figures or live AI provider calls.
+
+## Project structure
+
+```text
+app.py                         Streamlit pages, KPI cards, and application flow
+src/profiler.py                Dataset profile and deterministic pipeline
+src/column_semantics.py        Numeric, categorical, identifier, and date classification
+src/business_metrics.py        Canonical metric selection and aggregation
+src/analysis_resolver.py       Supported analysis and column resolution
+src/business_insights.py       Evidence-based deterministic findings
+src/advanced_retail_insights.py Advanced Retail/Sales analyses
+src/executive_action_planner.py Action plan generation and plan visibility
+src/business_knowledge.py      Curated deterministic context for the assistant
+src/ai/                        Context, prompts, conversation, and provider adapters
+src/data_loader.py             CSV and Excel ingestion and validation
+src/charts.py                  Shared chart aggregation and rendering
+tests/                         Unit and trust-boundary regression tests
+```

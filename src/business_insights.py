@@ -1,4 +1,6 @@
+import math
 import pandas as pd
+from src.finite_values import finite_numeric_rows
 
 
 RETAIL_DATASET_TYPES = {
@@ -54,6 +56,8 @@ def format_number(value):
 
 
 def format_percent(value):
+    if value and 0 < abs(value) < 0.1:
+        return "<0.1%" if value > 0 else ">-0.1%"
     return f"{value:.1f}%"
 
 
@@ -62,9 +66,14 @@ def make_insight(
     finding,
     impact_category,
     recommendation,
-    supporting_metrics
+    supporting_metrics,
+    analysis_id=None,
+    business_area=None
 ):
     return {
+        "id": f"{analysis_id}:{title.lower().replace(' ', '_')}" if analysis_id else None,
+        "analysis_id": analysis_id,
+        "business_area": business_area,
         "title": title,
         "finding": finding,
         "impact_category": impact_category,
@@ -81,17 +90,20 @@ def clean_grouped_data(df, dimension_column, metric_column):
     ):
         return pd.DataFrame()
 
-    clean_df = df[[dimension_column, metric_column]].dropna()
+    clean_df = finite_numeric_rows(df, [dimension_column], [metric_column])
 
     if clean_df.empty:
         return pd.DataFrame()
 
-    return (
+    grouped = (
         clean_df
         .groupby(dimension_column, dropna=True)[metric_column]
         .sum()
         .sort_values(ascending=False)
     )
+    if not all(math.isfinite(float(value)) for value in grouped):
+        return pd.Series(dtype="float64")
+    return grouped
 
 
 def build_market_insights(df, dimension_column, metric_column, business_metrics):
@@ -100,62 +112,67 @@ def build_market_insights(df, dimension_column, metric_column, business_metrics)
     if len(grouped) < 2:
         return []
 
+    # A market share is interpretable only when the included sales total is
+    # positive and does not mix negative returns with sales.
+    if (
+        (grouped <= 0).any()
+        or not math.isfinite(float(grouped.sum()))
+        or float(grouped.sum()) <= 0
+    ):
+        return []
+
     top_market = grouped.index[0]
     weak_market = grouped.index[-1]
     top_sales = float(grouped.iloc[0])
     weak_sales = float(grouped.iloc[-1])
-    total_sales = get_metric_total(
-        business_metrics,
-        "sales",
-        metric_column
-    )
+    # Use the same included rows as the grouped result. Rows without a market
+    # are excluded from both numerator and denominator.
+    total_sales = float(grouped.sum())
 
-    if total_sales in (None, 0):
-        total_sales = float(grouped.sum())
-
-    if total_sales == 0:
+    if total_sales == 0 or not math.isfinite(total_sales):
         return []
 
     top_share = (top_sales / total_sales) * 100
     weak_share = (weak_sales / total_sales) * 100
-    title = "Revenue Concentration" if top_share >= 50 else "Strongest Market"
-    recommendation = (
-        "Protect this market while strengthening secondary regions to reduce "
-        "dependency."
-        if top_share >= 50
-        else "Use this market as the reference point for commercial execution "
-        "in lower-performing regions."
-    )
+    tied_top = len(grouped) > 1 and top_sales == float(grouped.iloc[1])
+    tied_bottom = len(grouped) > 1 and weak_sales == float(grouped.iloc[-2])
+    if tied_top or tied_bottom:
+        return []
+    title = "Largest Market by Sales" if top_share < 50 else "Sales Concentration"
+    recommendation = "Compare market sales with profitability and data coverage before changing commercial plans."
 
     return [
         make_insight(
             title,
             (
-                f"{top_market} is the primary revenue driver, generating "
-                f"{format_percent(top_share)} of total sales."
+                f"{top_market} has the highest recorded sales among markets "
+                f"with reported geography ({format_percent(top_share)} of that total)."
             ),
-            "Revenue Driver",
+            "Sales Comparison",
             recommendation,
             {
                 str(top_market): f"Sales: {format_number(top_sales)}",
                 "Sales Share": format_percent(top_share)
-            }
+            },
+            analysis_id="sales_by_geography",
+            business_area="Sales"
         ),
         make_insight(
-            "Growth Opportunity",
+            "Lowest Recorded Market Sales",
             (
-                f"{weak_market} is materially behind the other markets and "
-                f"contributes only {format_percent(weak_share)} of sales."
+                f"{weak_market} has the lowest recorded sales among markets "
+                f"with reported geography ({format_percent(weak_share)} of that total)."
             ),
             "Market Opportunity",
             (
-                "Review local demand, sales coverage and product mix in this "
-                "market before allocating growth resources."
+                "Check data coverage and compare profitability before interpreting this difference."
             ),
             {
                 str(weak_market): f"Sales: {format_number(weak_sales)}",
                 "Sales Share": format_percent(weak_share)
-            }
+            },
+            analysis_id="sales_by_geography",
+            business_area="Sales"
         )
     ]
 
@@ -173,35 +190,33 @@ def build_product_opportunity_insight(
 
     top_product = grouped.index[0]
     top_sales = float(grouped.iloc[0])
-    total_sales = get_metric_total(
-        business_metrics,
-        "sales",
-        metric_column
-    )
+    if len(grouped) > 1 and top_sales == float(grouped.iloc[1]):
+        return None
+    if (grouped < 0).any():
+        return None
+    total_sales = float(grouped.sum())
 
-    if total_sales in (None, 0):
-        total_sales = float(grouped.sum())
-
-    if total_sales == 0:
+    if total_sales == 0 or not math.isfinite(total_sales):
         return None
 
     top_share = (top_sales / total_sales) * 100
 
     return make_insight(
-        "Product Opportunity",
+        "Top Revenue Product Category",
         (
-            f"{top_product} is the strongest product category and accounts "
-            f"for {format_percent(top_share)} of sales."
+            f"{top_product} has the highest recorded category revenue and "
+            f"accounts for {format_percent(top_share)} of sales with a category recorded."
         ),
-        "Growth Opportunity",
+        "Product Performance",
         (
-            "Prioritize inventory, merchandising and campaign investment "
-            "around this category."
+            "Review availability and profitability for this category before changing inventory or campaign plans."
         ),
         {
             str(top_product): f"Sales: {format_number(top_sales)}",
             "Sales Share": format_percent(top_share)
-        }
+        },
+        analysis_id="sales_by_product_category",
+        business_area="Products"
     )
 
 
@@ -211,14 +226,16 @@ def build_profitability_risk_insight(df, dimension_column, metric_column):
     if len(grouped) < 2:
         return None
 
+    if (grouped >= 0).all():
+        return None
     weak_product = grouped.index[-1]
     weak_profit = float(grouped.iloc[-1])
 
     return make_insight(
         "Profitability Risk",
         (
-            f"{weak_product} consistently underperforms compared to the "
-            f"remaining product categories."
+            f"{weak_product} has the lowest recorded total profit among the "
+            "available product categories."
         ),
         "Profitability Risk",
         (
@@ -227,7 +244,9 @@ def build_profitability_risk_insight(df, dimension_column, metric_column):
         ),
         {
             str(weak_product): f"Profit: {format_number(weak_profit)}"
-        }
+        },
+        analysis_id="profitability_by_product_category",
+        business_area="Products"
     )
 
 
@@ -243,24 +262,25 @@ def build_customer_opportunity_insight(df, dimension_column, metric_column):
     worst_value = float(grouped.iloc[-1])
     difference = best_value - worst_value
 
-    if difference == 0:
+    if difference == 0 or not math.isfinite(difference):
         return None
 
     return make_insight(
-        "Customer Opportunity",
+        "Customer Segment Sales Comparison",
         (
-            f"{best_name} materially outperforms {worst_name}, creating a "
-            f"{format_number(difference)} sales gap between segments."
+            f"Recorded sales differ by {format_number(difference)} between {best_name} and {worst_name}; "
+            "this comparison does not establish why the difference exists."
         ),
         "Customer Opportunity",
         (
-            "Focus campaigns on the strongest segment while reviewing the "
-            "offer and acquisition strategy for weaker segments."
+            "Compare segment profitability and customer counts before changing campaign or acquisition plans."
         ),
         {
             str(best_name): f"Sales: {format_number(best_value)}",
             str(worst_name): f"Sales: {format_number(worst_value)}"
-        }
+        },
+        analysis_id="sales_by_customer_segment",
+        business_area="Customers"
     )
 
 
@@ -272,7 +292,7 @@ def build_discount_impact_insight(df, discount_column, profit_column):
     ):
         return None
 
-    clean_df = df[[discount_column, profit_column]].dropna()
+    clean_df = finite_numeric_rows(df, [], [discount_column, profit_column])
 
     if len(clean_df) < 4 or clean_df[discount_column].nunique() < 2:
         return None
@@ -285,10 +305,16 @@ def build_discount_impact_insight(df, discount_column, profit_column):
         clean_df[discount_column] > median_discount
     ][profit_column].mean()
 
-    if pd.isna(low_discount_profit) or pd.isna(high_discount_profit):
+    if (
+        pd.isna(low_discount_profit) or pd.isna(high_discount_profit)
+        or not math.isfinite(float(low_discount_profit))
+        or not math.isfinite(float(high_discount_profit))
+    ):
         return None
 
     difference = float(high_discount_profit - low_discount_profit)
+    if not math.isfinite(difference):
+        return None
 
     if difference == 0:
         return None
@@ -297,32 +323,33 @@ def build_discount_impact_insight(df, discount_column, profit_column):
         return make_insight(
             "Business Risk",
             (
-                "High-discount records produce lower average profitability "
-                "than low-discount records."
+            "Records above the median discount have lower average profit than records at or below it; this is an association, not evidence of causation."
             ),
             "Cost Risk",
-            "Review discount policies and approval rules to improve margins.",
+            "Review these records and compare product mix and order size before changing discount policy.",
             {
                 "Low-discount profit": format_number(float(low_discount_profit)),
                 "High-discount profit": format_number(float(high_discount_profit))
-            }
+            },
+            analysis_id="discount_vs_profitability",
+            business_area="Profitability"
         )
 
     return make_insight(
         "Efficiency Opportunity",
         (
-            "High-discount records produce higher average profitability than "
-            "low-discount records."
+        "Records above the median discount have higher average profit than records at or below it; this is an association, not evidence of causation."
         ),
         "Efficiency Opportunity",
         (
-            "Identify where discounts are supporting profitable conversion "
-            "and apply that discipline selectively."
+        "Review product mix and order size before drawing conclusions about discount effectiveness."
         ),
         {
             "Low-discount profit": format_number(float(low_discount_profit)),
             "High-discount profit": format_number(float(high_discount_profit))
-        }
+        },
+        analysis_id="discount_vs_profitability",
+        business_area="Profitability"
     )
 
 
@@ -473,4 +500,40 @@ def build_business_insights(profile, df):
     if dataset_type not in RETAIL_DATASET_TYPES:
         return []
 
-    return build_retail_sales_insights(profile, df)
+    insights = build_retail_sales_insights(profile, df)
+    health = profile.get("business_health", {}).get("profitability", {})
+    if health.get("reliability") not in {"unreliable", "insufficiently_validated"}:
+        return insights
+
+    qualified = []
+    for original in insights:
+        insight = dict(original)
+        analysis_id = insight.get("analysis_id")
+        if analysis_id == "profitability_by_product_category":
+            insight["finding"] = (
+                str(insight.get("finding", ""))
+                + " This profitability ranking is unreliable and should not be treated as validated."
+            )
+            insight["recommendation"] = (
+                "Validate the Profit and Sales data before taking category-level pricing, discount or operating-cost action."
+            )
+        elif analysis_id == "discount_vs_profitability":
+            insight["finding"] = (
+                str(insight.get("finding", ""))
+                + " Profitability data is unreliable, so this comparison should not guide discount decisions."
+            )
+            insight["recommendation"] = (
+                "Validate the Profit and Sales data before drawing conclusions about discount effectiveness or changing discount policy."
+            )
+        elif analysis_id == "sales_by_customer_segment":
+            insight["recommendation"] = (
+                "Compare recorded segment sales and customer counts before changing campaign or acquisition plans."
+            )
+        elif analysis_id in {"sales_by_product_category", "sales_by_geography"}:
+            # Retain the Sales-based recommendation while making its profitability
+            # dependency explicitly conditional on validated Profit inputs.
+            insight["recommendation"] = str(
+                insight.get("recommendation", "")
+            ).replace("profitability", "validated profitability information")
+        qualified.append(insight)
+    return qualified

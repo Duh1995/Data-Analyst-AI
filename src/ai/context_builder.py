@@ -115,7 +115,11 @@ def build_metric_lines(key_metrics):
 
     for area, metrics in key_metrics.items():
         if metrics.get("metrics_by_column"):
-            for column, values in metrics.get("metrics_by_column", {}).items():
+            selected_column = metrics.get("selected_column")
+            metric_items = metrics.get("metrics_by_column", {}).items()
+            if selected_column in metrics.get("metrics_by_column", {}):
+                metric_items = [(selected_column, metrics["metrics_by_column"][selected_column])]
+            for column, values in metric_items:
                 parts = []
 
                 for key in ["total", "average", "count"]:
@@ -136,6 +140,21 @@ def build_metric_lines(key_metrics):
                 f"null percentage {metrics.get('null_percentage', 0)}, "
                 f"duplicate count {metrics.get('duplicate_count', 0)}"
             )
+
+    selection = key_metrics.get("semantic_selection", {})
+    for concept, details in selection.get("metrics", {}).items():
+        if not details.get("available"):
+            continue
+        selected_column = details.get("column")
+        lines.append(
+            f"Selected {concept} source: {selected_column} "
+            f"({details.get('aggregation', 'unknown')}; unit unverified)."
+        )
+        if details.get("reason"):
+            lines.append(f"Metric selection note: {details['reason']}")
+    for concept, details in selection.get("identifiers", {}).items():
+        if details.get("reason") and details.get("available"):
+            lines.append(f"Identifier selection note for {concept}: {details['reason']}")
 
     return lines
 

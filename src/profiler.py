@@ -35,15 +35,10 @@ def get_date_column(df):
     for col in df.columns:
 
         if df[col].dtype == "object":
-
-            try:
-
-                pd.to_datetime(df[col])
-
+            parsed = pd.to_datetime(df[col], errors="coerce")
+            non_null_count = int(df[col].notna().sum())
+            if non_null_count and int(parsed.notna().sum()) / non_null_count >= 0.8:
                 return col
-
-            except (ValueError, TypeError):
-                pass
 
     return None
 
@@ -207,6 +202,9 @@ def build_profile(df):
     }
     profile["business_diagnosis"] = build_business_diagnosis(profile)
     profile["business_metrics"] = build_business_metrics(profile, df)
+    profile["semantic_selection"] = profile["business_metrics"].get(
+        "semantic_selection", {}
+    )
     profile["business_health"] = build_business_health(profile)
     profile["available_analyses"] = build_analysis_resolution(
         profile,

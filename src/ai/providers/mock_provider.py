@@ -91,16 +91,19 @@ NUMBER_WORDS = {
 INTENT_RULES = [
     ("business_summary", ["summarize my business", "summarise my business", "business summary", "executive summary", "summarize"]),
     ("business_health", ["business health", "health", "healthy"]),
+    ("profitability_reliability", ["profitability unreliable", "profit unreliable", "profitability reliability", "profit reliability"]),
     ("executive_priorities", ["executive priorities", "priorities", "priority"]),
     ("biggest_risk", ["biggest risk", "main risk", "risk"]),
     ("biggest_opportunity", ["biggest opportunity", "main opportunity", "opportunity"]),
     ("explain_insight", ["explain insight", "insight"]),
     ("explain_recommendation", ["explain recommendation", "recommendation"]),
+    # Specific dimension requests must win before broad metric substring rules
+    # such as "profit" or "sales".
+    ("product_category_performance", ["product category", "category", "product"]),
+    ("customer_segment_performance", ["customer segment", "segment", "customer"]),
     ("profitability", ["profitability", "profit", "margin"]),
     ("sales_performance", ["sales performance", "sales", "revenue"]),
     ("regional_performance", ["region", "regional", "market", "geography"]),
-    ("product_category_performance", ["product category", "category", "product"]),
-    ("customer_segment_performance", ["customer segment", "segment", "customer"]),
     ("discount_impact", ["discount impact", "discount"]),
     ("explain_current_chart", ["current chart", "this chart", "chart"]),
     ("compare_business_areas", ["compare"]),
@@ -134,6 +137,9 @@ class MockProvider(AIProvider):
 
         if intent == "business_health":
             return self.build_business_health_response(business_knowledge)
+
+        if intent == "profitability_reliability":
+            return self.build_profitability_reliability_response(business_knowledge)
 
         if intent == "executive_priorities":
             return self.build_priorities_response(business_knowledge)
@@ -374,6 +380,36 @@ class MockProvider(AIProvider):
         context = "Health is based on the Business Health section only."
 
         return self.build_response(answer, evidence, context)
+
+    def build_profitability_reliability_response(self, business_knowledge):
+        health_lines = self.get_available_lines(business_knowledge, "Business Health")
+        evidence = [
+            line for line in health_lines
+            if line.lower().startswith("profitability:")
+            and any(term in line.lower() for term in ("unreliable", "insufficiently validated"))
+        ]
+        if not evidence:
+            return UNAVAILABLE_MESSAGE
+
+        match = re.search(r"([\d,]+) of ([\d,]+) (?:positive-Sales )?rows", evidence[0])
+        if not match:
+            return self.build_response(
+                "Profitability reliability is insufficiently validated from the available Business Knowledge.",
+                evidence,
+                "This answer uses the profitability reliability assessment only."
+            )
+        flagged, eligible = (int(value.replace(",", "")) for value in match.groups())
+        percentage = flagged / eligible * 100 if eligible else 0
+        answer = (
+            f"Profitability is unreliable: {flagged:,} of {eligible:,} eligible rows "
+            f"({percentage:.1f}%) have absolute Profit greater than Sales. This implies an absolute margin above 100%; "
+            "the dataset does not establish why these values occur."
+        )
+        return self.build_response(
+            answer,
+            evidence,
+            "This answer uses the profitability reliability assessment only."
+        )
 
     def build_priorities_response(self, business_knowledge):
         priorities = self.get_available_lines(business_knowledge, "Executive Priorities")

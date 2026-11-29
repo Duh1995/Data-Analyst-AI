@@ -6,6 +6,20 @@ class ConversationManager:
     def get_history(self):
         return list(self.history)
 
+    def get_prompt_history(self):
+        """Return user questions as conversational references, never AI answers as facts."""
+        return [
+            {
+                "role": "user",
+                "content": (
+                    "Earlier user question for conversational reference only: "
+                    + message.get("content", "")
+                )
+            }
+            for message in self.history
+            if message.get("role") == "user"
+        ]
+
     def add_interaction(self, question, answer):
         self.history.extend([
             {
