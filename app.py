@@ -1,4 +1,5 @@
 import html
+import hashlib
 import os
 
 import streamlit as st
@@ -38,6 +39,7 @@ st.set_page_config(
     page_title="InsightFlow | Business Intelligence",
     page_icon=":bar_chart:"
 )
+st.session_state.setdefault("ai_questions_used", 0)
 
 
 def render_app_styles():
@@ -212,10 +214,26 @@ def render_dataset_header(uploaded_file):
 
     with action_column:
         if st.button("Change dataset", key="change_dataset"):
+            clear_dataset_session_state()
             st.session_state.dataset_upload_version = (
                 st.session_state.get("dataset_upload_version", 0) + 1
             )
             st.rerun()
+
+
+def get_dataset_identity(uploaded_file):
+    """Identify the uploaded dataset by metadata and its complete contents."""
+    content = uploaded_file.getvalue()
+    filename = str(getattr(uploaded_file, "name", ""))
+    file_type = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    digest = hashlib.sha256(content).hexdigest()
+    return f"{filename}|{file_type}|{digest}", content
+
+
+def get_chart_key(chart_type, identity, area, chart_name):
+    """Return a stable Plotly identity for standard and custom charts."""
+    digest = hashlib.sha256(str(identity).encode("utf-8")).hexdigest()[:12]
+    return f"{chart_type}_{area}_{chart_name}_{digest}"
 
 
 BUSINESS_AREA_CONFIG = {
@@ -232,6 +250,37 @@ BUSINESS_AREA_CONFIG = {
         "description": "Understand which products drive your business."
     }
 }
+
+
+def clear_dataset_session_state():
+    """Clear dataset-bound results while retaining session preferences and limits."""
+    dataset_state_keys = {
+        "active_dataset",
+        "ai_dataset_key",
+        "ai_conversation_manager",
+        "ai_question",
+        "sales_ai_dataset_key",
+        "sales_ai_conversation_manager",
+        "sales_ai_question",
+        "profitability_ai_dataset_key",
+        "profitability_ai_conversation_manager",
+        "profitability_ai_question",
+        "customers_ai_dataset_key",
+        "customers_ai_conversation_manager",
+        "customers_ai_question",
+        "products_ai_dataset_key",
+        "products_ai_conversation_manager",
+        "products_ai_question",
+    }
+    custom_analysis_prefixes = (
+        "sales_custom_",
+        "profitability_custom_",
+        "customers_custom_",
+        "products_custom_",
+    )
+    for state_key in list(st.session_state.keys()):
+        if state_key in dataset_state_keys or state_key.startswith(custom_analysis_prefixes):
+            del st.session_state[state_key]
 
 
 def render_main_navigation():
@@ -586,7 +635,7 @@ def render_sales_analysis_card(df, analysis):
         else:
             return False
 
-        st.plotly_chart(figure, width="stretch")
+        st.plotly_chart(figure, width="stretch", key=get_chart_key("plotly", st.session_state.get("active_dataset", {}).get("identity", ""), "sales", analysis.get("id", "chart")))
 
     return True
 
@@ -646,7 +695,7 @@ def render_sales_custom_analysis(df, profile, key_prefix="sales", area_label="sa
             st.caption(f"{metric} - {aggregation} - {chart_type}")
             if is_profitability_unreliable(profile) and is_monetary_profit_column(metric):
                 st.caption("This chart uses unreliable Profit values; treat the result as a calculation, not a validated business conclusion.")
-            st.plotly_chart(figure, width="stretch")
+            st.plotly_chart(figure, width="stretch", key=get_chart_key("plotly", st.session_state.get("active_dataset", {}).get("identity", ""), f"custom_{key_prefix}", f"{chart_type.lower()}_{metric}_{dimension}"))
 
 
 def get_sales_insight(business_insights):
@@ -659,12 +708,13 @@ def get_sales_insight(business_insights):
 def render_sales_ai_entry(profile, dataset_name):
     with st.expander("Ask InsightFlow", expanded=False):
         st.caption("Ask a sales question grounded in the available Business Knowledge.")
-        question = st.text_input(
-            "What would you like to know?",
-            placeholder="Which products generate the most sales?",
-            key="sales_ai_question"
-        )
-        submitted = st.button("Ask InsightFlow", key="sales_ai_submit", type="primary")
+        with st.form("sales_ai_question_form"):
+            question = st.text_input(
+                "What would you like to know?",
+                placeholder="Which products generate the most sales?",
+                key="sales_ai_question"
+            )
+            submitted = st.form_submit_button("Ask InsightFlow", type="primary")
 
         dataset_key = f"{dataset_name}:sales"
         if st.session_state.get("sales_ai_dataset_key") != dataset_key:
@@ -834,7 +884,7 @@ def render_profitability_analysis_card(df, analysis, profile=None):
         else:
             return False
 
-        st.plotly_chart(figure, width="stretch")
+        st.plotly_chart(figure, width="stretch", key=get_chart_key("plotly", st.session_state.get("active_dataset", {}).get("identity", ""), "profitability", analysis.get("id", "chart")))
 
     return True
 
@@ -906,7 +956,7 @@ def render_profitability_custom_analysis(df, profile):
             st.caption(f"{metric} - {aggregation} - {chart_type}")
             if is_profitability_unreliable(profile) and is_monetary_profit_column(metric):
                 st.caption("This chart uses unreliable Profit values; treat the result as a calculation, not a validated business conclusion.")
-            st.plotly_chart(figure, width="stretch")
+            st.plotly_chart(figure, width="stretch", key=get_chart_key("plotly", st.session_state.get("active_dataset", {}).get("identity", ""), "custom_profitability", f"{chart_type.lower()}_{metric}_{dimension}"))
 
 
 def get_profitability_insight(business_insights):
@@ -919,16 +969,13 @@ def get_profitability_insight(business_insights):
 def render_profitability_ai_entry(profile, dataset_name):
     with st.expander("Ask InsightFlow", expanded=False):
         st.caption("Ask a profitability question grounded in the available Business Knowledge.")
-        question = st.text_input(
-            "What would you like to know?",
-            placeholder="Which products generate the most profit?",
-            key="profitability_ai_question"
-        )
-        submitted = st.button(
-            "Ask InsightFlow",
-            key="profitability_ai_submit",
-            type="primary"
-        )
+        with st.form("profitability_ai_question_form"):
+            question = st.text_input(
+                "What would you like to know?",
+                placeholder="Which products generate the most profit?",
+                key="profitability_ai_question"
+            )
+            submitted = st.form_submit_button("Ask InsightFlow", type="primary")
 
         dataset_key = f"{dataset_name}:profitability"
         if st.session_state.get("profitability_ai_dataset_key") != dataset_key:
@@ -1115,16 +1162,13 @@ def get_customer_advanced_analyses(profile, plan_name=None):
 def render_customers_ai_entry(profile, dataset_name):
     with st.expander("Ask InsightFlow", expanded=False):
         st.caption("Ask a customer question grounded in the available Business Knowledge.")
-        question = st.text_input(
-            "What would you like to know?",
-            placeholder="Which customer segment generates the most revenue?",
-            key="customers_ai_question"
-        )
-        submitted = st.button(
-            "Ask InsightFlow",
-            key="customers_ai_submit",
-            type="primary"
-        )
+        with st.form("customers_ai_question_form"):
+            question = st.text_input(
+                "What would you like to know?",
+                placeholder="Which customer segment generates the most revenue?",
+                key="customers_ai_question"
+            )
+            submitted = st.form_submit_button("Ask InsightFlow", type="primary")
 
         dataset_key = f"{dataset_name}:customers"
         if st.session_state.get("customers_ai_dataset_key") != dataset_key:
@@ -1424,7 +1468,8 @@ def render_product_analysis_card(df, analysis, profile=None):
             st.caption(chart_warning)
         st.plotly_chart(
             create_bar_chart(chart_df, dimension_column, metric_column),
-            width="stretch"
+            width="stretch",
+            key=get_chart_key("plotly", st.session_state.get("active_dataset", {}).get("identity", ""), "products", analysis.get("id", "chart"))
         )
 
     return True
@@ -1461,16 +1506,13 @@ def get_products_insight(business_insights):
 def render_products_ai_entry(profile, dataset_name):
     with st.expander("Ask InsightFlow", expanded=False):
         st.caption("Ask a product question grounded in the available Business Knowledge.")
-        question = st.text_input(
-            "What would you like to know?",
-            placeholder="Which products generate the most revenue?",
-            key="products_ai_question"
-        )
-        submitted = st.button(
-            "Ask InsightFlow",
-            key="products_ai_submit",
-            type="primary"
-        )
+        with st.form("products_ai_question_form"):
+            question = st.text_input(
+                "What would you like to know?",
+                placeholder="Which products generate the most revenue?",
+                key="products_ai_question"
+            )
+            submitted = st.form_submit_button("Ask InsightFlow", type="primary")
 
         dataset_key = f"{dataset_name}:products"
         if st.session_state.get("products_ai_dataset_key") != dataset_key:
@@ -2512,7 +2554,7 @@ if uploaded_file is None:
     )
 
 if uploaded_file is not None:
-    dataset_key = f"{uploaded_file.name}:{uploaded_file.size}"
+    dataset_key, uploaded_bytes = get_dataset_identity(uploaded_file)
     datasets_used = st.session_state.get("datasets_used", [])
 
     if dataset_key not in datasets_used:
@@ -2527,22 +2569,40 @@ if uploaded_file is not None:
 
         st.session_state.datasets_used = [*datasets_used, dataset_key]
 
-    try:
-        df = load_data(uploaded_file)
-
-    except DataLoadingError as error:
-        st.error(str(error))
-        st.stop()
+    cached_dataset = st.session_state.get("active_dataset")
+    if not cached_dataset or cached_dataset.get("identity") != dataset_key:
+        # A dataset replacement invalidates every dataset-dependent artifact.
+        clear_dataset_session_state()
+        st.session_state.pop("active_dataset", None)
+        try:
+            from io import BytesIO
+            uploaded_for_load = BytesIO(uploaded_bytes)
+            uploaded_for_load.name = uploaded_file.name
+            df = load_data(uploaded_for_load)
+            profile = build_profile(df)
+        except DataLoadingError as error:
+            st.error(str(error))
+            st.stop()
+        st.session_state.active_dataset = {
+            "identity": dataset_key,
+            "filename": uploaded_file.name,
+            "file_type": uploaded_file.name.rsplit(".", 1)[-1].lower(),
+            "df": df,
+            "profile": profile,
+        }
+    else:
+        df = cached_dataset["df"]
+        profile = cached_dataset["profile"]
 
     st.success("File loaded successfully.")
     render_dataset_header(uploaded_file)
     active_page = render_main_navigation()
 
-    profile = build_profile(df)
     meaningful_numeric = profile["meaningful_numeric_columns"]
     meaningful_categorical = profile["meaningful_categorical_columns"]
     data_types = get_data_types(df)
-    statistics = get_statistics(df)
+    developer_mode = os.getenv("INSIGHTFLOW_DEVELOPER_MODE", "").strip().lower() in {"1", "true", "yes"}
+    statistics = get_statistics(df) if developer_mode else None
 
     if active_page != "Overview":
         if active_page == "Sales":
@@ -2613,7 +2673,6 @@ if uploaded_file is not None:
         st.session_state.ai_dataset_key = dataset_key
         st.session_state.ai_conversation_manager = ConversationManager()
         st.session_state.ai_question = ""
-        st.session_state.ai_questions_used = 0
     elif "ai_conversation_manager" not in st.session_state:
         st.session_state.ai_conversation_manager = ConversationManager()
 
@@ -2678,7 +2737,7 @@ if uploaded_file is not None:
             "Pro will extend the explanation layer around your business knowledge."
         )
 
-    if os.getenv("INSIGHTFLOW_DEVELOPER_MODE", "").strip().lower() in {"1", "true", "yes"}:
+    if developer_mode:
         render_developer_debug(
             df,
             profile,
